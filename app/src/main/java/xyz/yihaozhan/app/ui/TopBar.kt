@@ -63,7 +63,7 @@ private const val MAX_TOP_LINKS = 5
  * 顶栏：站点手机版 `<header>` 那一套（390px 视口量出来的）。
  *
  *   一张圆角 26 的玻璃卡，内边距 7/8/12，上下两块间隔 10：
- *   ① 品牌行：[栈]38dp 小方牌 + 站名 16.5sp/700/字距 .06em，右侧三颗 38dp 动作键
+ *   ① 品牌行：站名 16.5sp/700/字距 .06em，右侧三颗 38dp 动作键（刷新 / 稍后读 / 白天黑夜）
  *   ② 搜索行：40dp 全圆角搜索条（左图标 + 占位文案），右边一颗同样高的筛选胶囊
  *
  * 三颗动作键对应站点顶栏那三颗：✨ 灵感随记、🕐 稍后读、🌙 白天/黑夜。
@@ -144,9 +144,17 @@ fun TopBar(
                 }
                 /* 自定义入口 2.9.5 起**不再放这里** —— 挪到搜索框下面单独一行（见下面的链接行），
                    以前和稍后读 / 主题挤在一起，条目一多就横滑，看不全。
-                   现在这一行只留两块固定内容：稍后读、白天/黑夜。 */
+                   2.9.12 起这一行有三块固定内容：刷新、稍后读、白天/黑夜。 */
                 Spacer(Modifier.weight(1f))
+                /* 2.9.12：刷新键从搜索行搬到这里（小宝：「app 的刷新按钮可以移动到顶部的收藏旁边」）。
+                   它原本钉在搜索框右边，但那一行是「搜索 + 筛选」的地盘，多一颗键显得挤；
+                   而这一行右侧本来就只有收藏 / 主题两颗 38dp 方键，刷新跟它们同尺寸、同一排，
+                   手指落点也更容易摸到。
+                   ⚠️ 尺寸必须跟 [TopAction] 一致（38dp / 圆角 12 / 图标 18），
+                   早先它是贴着搜索条的 40dp，混排会看出高低差。 */
+                RefreshAction(refreshing, onRefresh)
                 if (top.saved) {
+                    Spacer(Modifier.width(8.dp))
                     TopAction(icon = Icons.Rounded.Schedule) { onSaved() }
                 }
                 if (top.theme) {
@@ -164,9 +172,8 @@ fun TopBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (top.search) {
+                    /* 2.9.12：刷新键已搬到上面品牌行（收藏左边），这一行只剩搜索 + 筛选 */
                     SearchPill(searchText, Modifier.weight(1f), onOpenSearch)
-                    /* 刷新键钉在搜索框右边 —— 小宝图 1 红框那个位置 */
-                    RefreshAction(refreshing, onRefresh)
                 }
                 if (top.filter && filter != null) FilterPill(filter)
             }
@@ -219,19 +226,22 @@ private fun TopAction(
 }
 
 /**
- * 搜索框右边那颗刷新键（2.9.5）。
+ * 顶栏那颗刷新键（2.9.5 起，2.9.12 挪到品牌行收藏左边）。
  *
  * 取代原来的「下拉刷新」：以前要滚到顶再往下拽，现在点一下就行，
  * 手机壳厚、贴了膜、或者列表本来就在顶部的时候都不会白拉。
- * 40dp 见方、圆角 14，跟搜索条同高，正好填满小宝图 1 红框那块空当。
+ *
+ * 尺寸 38dp / 圆角 12 / 图标 18dp —— 跟同一行的 [TopAction] 一个规格。
+ * （2.9.5 它是 40dp / 14dp 圆角，因为当时贴着 40dp 的搜索条；搬走后没有那个参照物了，
+ *  再留着就会跟收藏、主题那两颗差 2dp，一排看过去明显不齐。）
  */
 @Composable
 private fun RefreshAction(refreshing: Boolean, onClick: () -> Unit) {
     val pal = LocalXyPal.current
     Box(
         Modifier
-            .size(40.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .size(38.dp)
+            .clip(RoundedCornerShape(12.dp))
             .background(pal.glassHi)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -242,7 +252,7 @@ private fun RefreshAction(refreshing: Boolean, onClick: () -> Unit) {
         if (refreshing) {
             Spinner16(progress = 1f, spinning = true)
         } else {
-            Icon(Icons.Rounded.Refresh, "刷新", tint = pal.dim, modifier = Modifier.size(19.dp))
+            Icon(Icons.Rounded.Refresh, "刷新", tint = pal.dim, modifier = Modifier.size(18.dp))
         }
     }
 }
