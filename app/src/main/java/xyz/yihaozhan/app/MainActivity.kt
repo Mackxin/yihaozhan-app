@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,6 +26,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -1126,7 +1129,20 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                                                 navList
                                             )
                                         }
-                                        5 -> Box(Modifier.fillMaxSize().enterRise()) {
+                                        5 -> Box(
+                                            Modifier
+                                                .fillMaxSize()
+                                                /* 2.9.11：外层 Scaffold 的 `pad` 已经让过状态栏了
+                                                   （`contentWindowInsets` 默认就是 systemBars），
+                                                   而阅闻自己的顶部条又 `statusBarsPadding()` 一次 ——
+                                                   两段叠在一起就是「胶囊上面一大块空白」。
+                                                   这里先把状态栏这一段标成「已消费」，
+                                                   阅闻里再问就都是 0，留白只剩外层那一次。
+                                                   ⚠️ 不能改阅闻里的 statusBarsPadding 删掉了事：
+                                                   那四页里还有别处（HomeScreen 顶栏等）在读同一个 inset。 */
+                                                .consumeWindowInsets(WindowInsets.statusBars)
+                                                .enterRise()
+                                        ) {
                                             /* 2.9.9：阅闻（RSS 阅读器）整块搬进来的主界面。
                                                配色由 YuewenRoot 用壹号栈的调色板生成，
                                                所以它看起来和站内其它页是同一套风格。 */
