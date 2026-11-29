@@ -1,4 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="brand_bg">#F6F7FB</color>
+
+    <!-- 阅闻桌面小组件（2.9.9 搬入）。深浅两套都写在这里，由 Kotlin 按当前生效主题挑 ——
+         不能用 values-night 覆盖：App 里可以把主题手动锁成浅色，system 是深色时会被带偏。 -->
+    <color name="widget_bg_light">#FFFFFF</color>
+    <color name="widget_text_light">#171D1A</color>
+    <color name="widget_dim_light">#55605A</color>
+    <color name="widget_accent_light">#0E9F76</color>
+    <color name="widget_bg_dark">#161C19</color>
+    <color name="widget_text_dark">#DEE4E0</color>
+    <color name="widget_dim_dark">#9BA8A1</color>
+    <color name="widget_accent_dark">#55D9B0</color>
+    <!-- 阅闻窗口底色（只给 Theme.Yuewen 用，Compose 内容区用自己的背景） -->
+    <color name="yuewen_window_bg">#F5F8F6</color>
 </resources>

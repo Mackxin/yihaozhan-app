@@ -22,9 +22,16 @@
          现在只声明这一个包，其余一概不查。 -->
     <queries>
         <package android:name="com.riderdesk.app" />
+        <!-- 2.9.9：阅闻的朗读要绑定系统 TTS 引擎。Android 11+ 不声明这条，
+             TextToSpeech 会一直初始化失败（表现：点朗读没反应） -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
     </queries>
 
     <application
+        android:name=".YiApp"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
@@ -67,6 +74,40 @@
             android:name=".MusicService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+
+        <!-- 2.9.9：阅闻的朗读前台服务。type 用 mediaPlayback —— 系统按「持续播放音频」
+             的优先级给它存活待遇，切到别的页面声音不会断 -->
+        <service
+            android:name=".reader.service.TtsPlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
+        <!-- 2.9.9：阅闻的两个桌面小组件（一个 receiver 只能挂一份 provider-info，
+             而「用哪个布局」正是写在 provider-info 里的，所以必须分成两个）。
+             exported=false：APPWIDGET_UPDATE 是系统指定组件发来的，不需要外露 -->
+        <receiver
+            android:name=".reader.widget.YuewenSmallWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_small_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_small_info" />
+        </receiver>
+
+        <receiver
+            android:name=".reader.widget.YuewenWideWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_wide_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_wide_info" />
+        </receiver>
 
         <!-- 桌面小组件：今日三站 + 待读数。exported=false —— 只接系统自己的更新广播 -->
         <receiver

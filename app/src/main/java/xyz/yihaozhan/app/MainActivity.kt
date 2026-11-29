@@ -37,9 +37,11 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RssFeed
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -111,6 +113,8 @@ import xyz.yihaozhan.app.ui.SavedScreen
 import xyz.yihaozhan.app.ui.SettingsScreen
 import xyz.yihaozhan.app.ui.WebScreen
 import xyz.yihaozhan.app.ui.TodoScreen
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import xyz.yihaozhan.app.reader.ui.YuewenRoot
 import xyz.yihaozhan.app.ui.YiTheme
 import xyz.yihaozhan.app.ui.toggleEnd
 import xyz.yihaozhan.app.ui.rememberOpener
@@ -186,6 +190,18 @@ class MainActivity : ComponentActivity() {
                 Toast.makeText(this, "已收进「待整理」", Toast.LENGTH_SHORT).show()
                 hook.value = BootAction("idea")
             }
+            return
+        }
+
+        /* 2.9.9：阅闻桌面小组件用的是自定义 scheme
+           `yuewen://widget/article?u=<文章链接>` / `yuewen://widget/open`。
+           不接住的话，点小组件会落到首页 —— 看着像小组件坏了。 */
+        val scheme = i.data?.scheme
+        if (scheme == "yuewen") {
+            val u = i.data?.getQueryParameter("u").orEmpty()
+            i.data = null
+            setIntent(i)
+            hook.value = BootAction("reader", u)
             return
         }
 
@@ -341,6 +357,9 @@ private fun retargetOwn(u: String, root: String): String {
     return u
 }
 
+/* 2.9.9：阅闻占用的底栏页签 id。写死成常量，别在代码里散着写 5 */
+private const val TAB_READER = 5
+
 private data class Tab(val id: Int, val label: String, val icon: ImageVector)/* id 就是「底栏排序 / 显隐」设置里存的那个数字，别改 */
 private val TABS = listOf(
     Tab(0, "首页", Icons.Rounded.Home),
@@ -348,10 +367,11 @@ private val TABS = listOf(
     Tab(2, "文章", Icons.AutoMirrored.Rounded.MenuBook),
     Tab(3, "导航", Icons.Rounded.GridView),
     Tab(4, "设置", Icons.Rounded.Settings),
-    /* 1.8 新加的一页：收藏 + 稍后读。id 5，老设置里没有会自动补到末尾。
-       2.5 曾把「足迹」塞成 id 6 的底栏页签，2.6 又挪回顶栏自定义入口了 ——
-       它是内置页（跟灵感随记、关于一样整屏推开），不是页签。id 6 空着不复用。 */
-    Tab(5, "收藏", Icons.Rounded.StarBorder)
+    /* 1.8 新加的一页，原本是「收藏 + 稍后读」。2.9.9 起这一格换成**阅闻**（RSS 阅读器），
+       原来的收藏页降级成内置页，从顶栏自定义入口进 —— 数据一个字没动。
+       id 5 不改：老用户底栏排序 / 显隐是按 id 存的，换了数字他们的设置就全乱。
+       2.5 曾把「足迹」塞成 id 6 的底栏页签，2.6 又挪回顶栏自定义入口了 —— id 6 空着不复用。 */
+    Tab(5, "阅闻", Icons.Rounded.RssFeed)
 )
 
 fun tabLabel(id: Int): String = TABS.firstOrNull { it.id == id }?.label ?: "?"
@@ -381,6 +401,9 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
     var ideaOpen by rememberSaveable { mutableStateOf(false) }
     /* 关于这一页：站点的 #/about 现在有原生版了，正文从 app.json 的 about 段来 */
     var aboutOpen by rememberSaveable { mutableStateOf(false) }
+    /* 2.9.9：收藏页从底栏页签降级成内置页（那一格让给阅闻了），
+       入口是站点后台「自定义链接」里的 #/saved、#/later，以及顶栏那颗星星 */
+    var savedOpen by rememberSaveable { mutableStateOf(false) }
     /* 足迹（站点 #/insight）：内置页，从顶栏自定义入口那条「👣 足迹」进。
        2.6 起不再占底栏页签 —— 底栏只放四个主页面 + 收藏 + 设置。 */
     var footOpen by rememberSaveable { mutableStateOf(false) }
@@ -668,13 +691,23 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
             }
             "later" -> {
                 savedSegHint = 1
-                jump(5, false)
+                savedOpen = true
             }
             "post" -> jump(2, false)
             "nav" -> jump(3, false)
             "saved" -> {
                 savedSegHint = 0
-                jump(5, false)
+                savedOpen = true
+            }
+            /* 2.9.9：阅闻桌面小组件点进来。带了文章链接就先记到 Application 上，
+               阅闻界面起来后会自己打开那一篇（见 YiApp.pendingOpenLink）。 */
+            "reader" -> {
+                openPost = null
+                webUrl = null
+                jump(TAB_READER, false)
+                if (b.url.isNotBlank()) {
+                    (context.applicationContext as? YiApp)?.requestOpenArticle(b.url)
+                }
             }
             /* 桌面小组件点了某一站：进 App 内的网页预览，不跳去浏览器 */
             "web" -> {
@@ -697,9 +730,14 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
     BackHandler(
         enabled = webUrl != null || openPost != null || ideaOpen || aboutOpen || footOpen ||
             helpOpen || logOpen || tagOpen.isNotBlank() || exOpen || checkOpen || musicOpen ||
-            noteOpen || todoOpen || pregOpen
+            noteOpen || todoOpen || pregOpen || savedOpen || curId == TAB_READER
     ) {
         when {
+            /* 2.9.9：阅闻页没有站点底栏（让位给阅闻自己的胶囊），返回键在这儿
+               先回首页 —— 不然按一下直接把 App 干掉，看着像崩了 */
+            webUrl == null && openPost == null && !ideaOpen && !aboutOpen && !footOpen &&
+                !helpOpen && !logOpen && !exOpen && !checkOpen && !musicOpen &&
+                !noteOpen && !todoOpen && !pregOpen && !savedOpen && curId == TAB_READER -> goTab(0)
             webUrl != null -> webUrl = null
             ideaOpen -> ideaOpen = false
             aboutOpen -> aboutOpen = false
@@ -714,6 +752,7 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
             noteOpen -> noteOpen = false
             todoOpen -> todoOpen = false
             pregOpen -> pregOpen = false
+            savedOpen -> savedOpen = false
             else -> openPost = null
         }
     }
@@ -764,7 +803,10 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                         /* 底栏这会儿在不在（网页预览与阅读页可以让位）—— 迷你条要据此决定
                            自己是不是最底下那个元素、要不要让开系统手势条 */
                         val dockOn = (webUrl == null || webDock) &&
-                            (openPost == null || prefs.dockInReader)
+                            (openPost == null || prefs.dockInReader) &&
+                            /* 2.9.9：阅闻页自己有一颗浮动胶囊底栏（首页 / 闻件 / 阅源 / 设置），
+                               再叠一条我们的就是两层栏，又挤又乱 —— 这一页让位。 */
+                            curId != TAB_READER
                         /* 音乐还在放、人已经离开音乐页 —— 底栏上面贴一条迷你条（2.8.3）。
                            放进 bottomBar 而不是做成浮层：它占的高度会被 Scaffold 算进内容区
                            padding，不管在哪个页面都不会盖住正文最后一行。 */
@@ -813,6 +855,38 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                                 local, open,
                                 onExtracts = { exOpen = true }
                             ) { ideaOpen = false }
+                        }
+                        savedOpen -> Box(Modifier.fillMaxSize().enterRise()) {
+                            Column(Modifier.fillMaxSize()) {
+                                /* 收藏原来是底栏页签，自带页头就够了；现在整屏推开，
+                                   得自己给一条返回 —— 样式跟关于页那条对齐 */
+                                Row(
+                                    Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    IconButton(onClick = { savedOpen = false }) {
+                                        Icon(
+                                            Icons.AutoMirrored.Rounded.ArrowBack, "返回",
+                                            tint = LocalXyPal.current.text
+                                        )
+                                    }
+                                    Text(
+                                        "收藏",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = LocalXyPal.current.dim,
+                                        modifier = Modifier.weight(1f).padding(horizontal = 2.dp)
+                                    )
+                                }
+                                SavedScreen(
+                                    data, local,
+                                    onOpenPost = { openPost = it },
+                                    onOpenUrl = { u -> open(u) },
+                                    segHint = savedSegHint,
+                                    onSegHint = { savedSegHint = null },
+                                    listState = savedList
+                                )
+                            }
                         }
                         aboutOpen -> Box(Modifier.fillMaxSize().enterRise()) {
                             AboutScreen(data, { aboutOpen = false }, open)
@@ -891,7 +965,8 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                                     HorizontalPager(
                                         state = postPager,
                                         modifier = Modifier.fillMaxSize(),
-                                        beyondBoundsPageCount = 1,
+                                        /* Compose foundation 1.7（BOM 2024.10.01）把这个参数改名成 beyondViewportPageCount */
+                                        beyondViewportPageCount = 1,
                                         key = { i -> reader.getOrElse(i) { Post() }.id }
                                     ) { page ->
                                         val p = reader.getOrNull(page) ?: return@HorizontalPager
@@ -917,6 +992,9 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                             }
                         }
                         else -> Column(Modifier.fillMaxSize()) {
+                            /* 2.9.9：阅闻页有自己的顶栏（标题 + 搜索/筛选/布局/刷新一整排），
+                               再叠站点这套搜索框就重复成两条了 —— 这一页不画顶栏。 */
+                            if (curId != TAB_READER) {
                             /* 顶栏在所有页签之上，翻页它不动 —— 跟站点那个 sticky header 一样 */
                             TopBar(
                                 siteName = data.site.name.ifBlank { "壹号栈" },
@@ -939,9 +1017,9 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                                         raw.startsWith("post") -> goTab(2)
                                         raw.startsWith("home") || raw.isEmpty() -> goTab(0)
                                         /* 收藏页三段的定位：#/later 落在「稍后读」，#/saved|#/fav 落在「收藏」 */
-                                        raw.startsWith("later") -> { savedSegHint = 1; jump(5, false) }
+                                        raw.startsWith("later") -> { savedSegHint = 1; savedOpen = true }
                                         raw.startsWith("saved") || raw.startsWith("fav") -> {
-                                            savedSegHint = 0; jump(5, false)
+                                            savedSegHint = 0; savedOpen = true
                                         }
                                         raw.startsWith("about") -> aboutOpen = true
                                         /* 本地音乐：站点的 #/music 在 App 里是内置页 */
@@ -981,7 +1059,8 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                                         )
                                     }
                                 },
-                                onSaved = { goTab(5) },
+                                /* 2.9.9：那颗星星现在开内置的收藏页 —— 底栏那一格已经是阅闻了 */
+                                onSaved = { savedOpen = true },
                                 onTheme = { prefs.updateTheme(if (dark) "light" else "dark") },
                                 onOpenSearch = { searchOpen = true },
                                 filter = filter,
@@ -993,6 +1072,7 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                                 /* 顶栏各块显隐：站点后台「站点信息 → 顶栏显示」说了算 */
                                 top = data.top
                             )
+                            }
                             /* 2.9.5：下拉刷新关掉了 —— 刷新只走搜索框右边那颗按钮。
                                保留这层包裹是因为它同时是 pager 的 weight(1f) 容器，
                                拆掉得连着调布局；enabled = false 时手势节点不接管任何事件，
@@ -1008,7 +1088,8 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                                     state = pager,
                                     modifier = Modifier.fillMaxSize(),
                                     /* 预取相邻一页：滑到一半才开始搭下一页会顿一下 */
-                                    beyondBoundsPageCount = 1,
+                                    /* Compose foundation 1.7（BOM 2024.10.01）把这个参数改名成 beyondViewportPageCount */
+                                        beyondViewportPageCount = 1,
                                     /* 底栏藏/换序之后 visible 会变短，而 pager 在换页数的那一帧
                                        仍可能拿旧下标来问 key —— 直接下标会 IndexOutOfBounds（就是
                                        「设置里关掉一个标签就闪退」那个崩溃）。getOrElse 兜住 */
@@ -1045,14 +1126,10 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                                             )
                                         }
                                         5 -> Box(Modifier.fillMaxSize().enterRise()) {
-                                            SavedScreen(
-                                                data, local,
-                                                onOpenPost = { openPost = it },
-                                                onOpenUrl = { u -> open(u) },
-                                                segHint = savedSegHint,
-                                                onSegHint = { savedSegHint = null },
-                                                listState = savedList
-                                            )
+                                            /* 2.9.9：阅闻（RSS 阅读器）整块搬进来的主界面。
+                                               配色由 YuewenRoot 用壹号栈的调色板生成，
+                                               所以它看起来和站内其它页是同一套风格。 */
+                                            YuewenRoot(pal = LocalXyPal.current, dark = dark)
                                         }
                                         else -> Box(Modifier.fillMaxSize().enterRise()) {
                                             SettingsScreen(

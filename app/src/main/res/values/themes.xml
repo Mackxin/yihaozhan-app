@@ -6,4 +6,14 @@
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowBackground">#F6F7FB</item>
     </style>
+
+    <!-- 阅闻模块的窗口主题（2.9.9 搬入）。只用于阅读器自己的前台服务 / 弹窗容器，
+         主界面仍走 Theme.YiHaoZhan。 -->
+    <style name="Theme.Yuewen" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/yuewen_window_bg</item>
+        <item name="android:colorBackground">@color/yuewen_window_bg</item>
+        <item name="android:statusBarColor">@color/yuewen_window_bg</item>
+        <item name="android:navigationBarColor">@color/yuewen_window_bg</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
 </resources>

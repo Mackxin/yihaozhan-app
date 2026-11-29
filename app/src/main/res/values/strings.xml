@@ -10,4 +10,16 @@
     <!-- 桌面上「添加小组件」时看到的那句说明 -->
     <string name="widget_desc">今日三站 · 待读数</string>
 
+
+    <!-- 阅闻（2.9.9 搬入）：稍后读与桌面小组件文案 -->
+    <string name="queue_auto_dequeued">读完，已移出稍后读</string>
+    <string name="action_undo">撤销</string>
+    <string name="queue_undo_done">已放回稍后读</string>
+
+    <string name="widget_small_label">阅闻 · 未读</string>
+    <string name="widget_small_desc">一眼看到还有多少条没读</string>
+    <string name="widget_wide_label">阅闻 · 今日速览</string>
+    <string name="widget_wide_desc">未读数量 + 最新两条未读标题</string>
+    <string name="widget_brand">阅闻</string>
+    <string name="widget_unread">未读</string>
 </resources>
