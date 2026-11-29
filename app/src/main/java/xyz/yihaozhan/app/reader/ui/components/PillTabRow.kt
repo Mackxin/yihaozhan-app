@@ -53,7 +53,7 @@ import androidx.compose.ui.unit.sp
  * 而这里是点击切换，所以用 `animateFloatAsState` 做一个短补间动画 ——
  * 观感同样是「滑过去」而不是「啪地跳过去」。
  *
- * 为什么不直接复用 `YuewenBottomBar`？
+ * 为什么不直接复用 `YuewenTabBar`？
  * 底栏的签名要求传 `PagerState`（它的滑动进度全靠那个），而子页标签是普通状态切换，
  * 硬套过去得先造一个假的 PagerState —— 那比写这个小组件更绕。
  * 所以这里只复用**视觉**，不强行复用**实现**。

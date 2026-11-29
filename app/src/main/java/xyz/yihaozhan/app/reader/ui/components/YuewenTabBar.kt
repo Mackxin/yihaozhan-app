@@ -68,13 +68,17 @@ private const val PILL_ANIM_MS = 280
 // 完全一致，等于「什么都没加」），高亮块 = `cs.primary`，未选中 = `cs.onSurfaceVariant`。
 
 /**
- * 浮动胶囊底栏。
+ * 浮动胶囊导航栏。
  *
  * - v1.5：高亮不再「滑停后才切过去」，改为跟着 [PagerState] 的滑动进度连续驱动。
  * - v1.6：点击不再有灰色反馈块（原因见 [BarItem]）。
  * - v2.5：滑动进度改为**按需读取**（`pageOffsetOf`) 函数），避免每帧重组整条底栏。
  * - v2.6：动效重做 + 未读数改版，见 [BarItem]。
  * - v2.7.3：形状重做 —— 通栏收成**浮动胶囊**（左右留缝、全圆角），底色仍是页面同色。
+ * - v2.9.10：**从底部搬到顶部**（`atTop = true`）。原因：搬进壹号栈 App 后，
+ *   App 自己底部还有一条 dock（导航 / 分享 / 文章 / 链接 / 我的），两条底栏叠在一起
+ *   又挤又容易点错。搬到顶部之后，底部那条位置整个让出来给 App 自己的 dock。
+ *   组件本身的形状、配色、滑行动画一个字节没改，只换了挂载位置与系统栏让位方向。
  *
  * ## v2.6 为什么要改动效
  *
@@ -122,7 +126,7 @@ private const val PILL_ANIM_MS = 280
  * 2. 左右那 16dp 缝 —— 铺了 = 退回 v2.7.2 的通栏，那两条缝就是「浮动」的全部证据。
  */
 @Composable
-fun YuewenBottomBar(
+fun YuewenTabBar(
     items: List<Screen>,
     pagerState: PagerState,
     onSelect: (Screen) -> Unit,
@@ -138,6 +142,16 @@ fun YuewenBottomBar(
      * 真正的默认值写在 `barIconsFlow` 里，改一处即可。
      */
     showIcons: Boolean = false,
+    /**
+     * 挂在页面顶部还是底部（v2.9.10）。
+     *
+     * `true` = 顶部：只留上下几 dp 的浮起空隙，**不碰导航栏 inset** ——
+     *   状态栏那一段由调用方用 `statusBarsPadding()` 铺好，组件只管自己那一行。
+     * `false` = 底部：老行为，自己让开系统导航栏（键盘在时算 0）。
+     *
+     * 默认取 `true`：这个 App 里它只出现在顶部一处，底部那条已还给壹号栈的 dock。
+     */
+    atTop: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val cs = MaterialTheme.colorScheme
@@ -205,13 +219,23 @@ fun YuewenBottomBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            // ⚠️ 不是 `navigationBarsPadding()`：键盘弹起时导航栏躲在键盘后面，
-            // 系统却仍报出它的高度 —— 直接用它会让底栏在键盘上方多浮一截。
-            // `exclude(ime)` 表示「键盘在的时候这一段算 0」，
-            // 上移交给 MainScreen 根节点的 `imePadding()` 统一管。
-            .windowInsetsPadding(WindowInsets.navigationBars.exclude(WindowInsets.ime))
-            // 这四处留白是「胶囊浮起来」的空隙，**不能铺色**。
-            .padding(start = 16.dp, end = 16.dp, top = 7.dp, bottom = 13.dp)
+            .then(
+                if (atTop) {
+                    // 顶部：状态栏留白由外层承担（见 [atTop]），这里只留浮起空隙。
+                    // 上下不对称（2 / 8dp）是为了让胶囊**偏向内容一侧**：
+                    // 上方那一点点是它与状态栏文字的呼吸位，下方多一点才不像贴在标题上。
+                    Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 8.dp)
+                } else {
+                    // ⚠️ 不是 `navigationBarsPadding()`：键盘弹起时导航栏躲在键盘后面，
+                    // 系统却仍报出它的高度 —— 直接用它会让底栏在键盘上方多浮一截。
+                    // `exclude(ime)` 表示「键盘在的时候这一段算 0」，
+                    // 上移交给 MainScreen 根节点的 `imePadding()` 统一管。
+                    Modifier
+                        .windowInsetsPadding(WindowInsets.navigationBars.exclude(WindowInsets.ime))
+                        // 这四处留白是「胶囊浮起来」的空隙，**不能铺色**。
+                        .padding(start = 16.dp, end = 16.dp, top = 7.dp, bottom = 13.dp)
+                }
+            )
     ) {
         Row(
             modifier = Modifier

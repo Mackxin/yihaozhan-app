@@ -8,21 +8,20 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
@@ -51,7 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import xyz.yihaozhan.app.YiApp
-import xyz.yihaozhan.app.reader.ui.components.YuewenBottomBar
+import xyz.yihaozhan.app.reader.ui.components.YuewenTabBar
 import xyz.yihaozhan.app.reader.ui.navigation.Screen
 import xyz.yihaozhan.app.reader.ui.screens.AboutScreen
 import xyz.yihaozhan.app.reader.ui.screens.AddSourceScreen
@@ -70,19 +69,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
-/**
- * 底部胶囊栏自身占用的高度（**不含系统导航栏**）。
- *
- * v1.9：胶囊本体 ≈ 34dp + 上下各 7dp 外边距 ≈ 48dp，BAR_INSET 从 70dp 收到 58dp。
- * v2.0：朗读悬浮条会临时叠在底栏之上，[MainScreen] 会在这个基础上再加一段高度。
- * v2.6：底栏底部外边距 7 → 13dp（用户要求「整体再往上走一点」），58 → 64dp。
- * v2.7.3：底栏改成浮动胶囊（左右 16dp 外边距 + 上下 7/13dp 空隙），
- *   胶囊本体仍是按钮那一行的 ~34dp，总占位不变，**这个常量不用改**。
- *
- * ⚠️ 沉浸式之后，页面底部的实际留白 = `BAR_INSET + 导航栏 inset`，
- * 所以要留空的地方一律用 [MainScreen] 里算好的 `contentInset`，别直接写这个常量。
- */
-private val BAR_INSET = 64.dp
+// 2.9.10：原来的 `BAR_INSET = 64.dp`（底部胶囊自身占位）随「导航条搬去顶部」一起删掉了。
+// 页面底部现在只需要给「朗读悬浮条」让位，见 [TTS_BAR_HEIGHT] / `contentInset`。
 
 /** 「正在朗读」悬浮条自身的高度（含上下留白），用于动态加大页面底部空隙。 */
 private val TTS_BAR_HEIGHT = 54.dp
@@ -125,22 +113,8 @@ fun MainScreen() {
     // v2.7：「液态玻璃」整套设计语言已按用户要求撤掉（Glass / GlassSurface 两个文件一并删除），
     // 这里不再有 glass 开关，顶栏与闻件标签栏都退回实色。
 
-    /**
-     * v2.6：系统导航栏的高度（键盘弹起时算 0）。
-     *
-     * 沉浸式之后窗口是「铺满整屏」的，底栏会被手势条压住，所以：
-     * ① 底栏自己让开这一段；
-     * ② 页面内容底部要留出的空档也得跟着加上，否则最后一条会被底栏盖掉。
-     *
-     * ⚠️ 为什么是 `exclude(WindowInsets.ime)`：根节点已经套了 `imePadding()`，
-     * 键盘弹起时整块内容已经按键盘高度上移过一次了；而导航栏此时正躲在键盘后面，
-     * 系统却仍然会报出它的高度。不排除掉的话，底栏会**在键盘上方再多浮一截**
-     * （手势条 24~48dp），看着像没对齐。
-     */
-    val navBarInset = WindowInsets.navigationBars
-        .exclude(WindowInsets.ime)
-        .asPaddingValues()
-        .calculateBottomPadding()
+    // 2.9.10 起不再需要 `navBarInset`：底部那条自己的导航条已经搬到顶部，
+    // 系统手势条由壹号栈 Scaffold 的 bottom dock 统一让位（见 MainActivity 的 dockOn）。
     var detailLink by remember { mutableStateOf<String?>(null) }
     var showAddSource by remember { mutableStateOf(false) }
     var showRssHub by remember { mutableStateOf(false) }
@@ -268,7 +242,14 @@ fun MainScreen() {
      * 人已经在文章里的时候不需要这条，白占地方。
      */
     val showTtsBar = ttsSpeaking && !ttsLink.isNullOrBlank() && detailLink != ttsLink
-    val contentInset = BAR_INSET + navBarInset + if (showTtsBar) TTS_BAR_HEIGHT else 0.dp
+    /**
+     * 页面底部要让出的高度（v2.9.10）。
+     *
+     * 以前是 `BAR_INSET + navBarInset + 朗读条` —— 因为那时底部挂着一条自己的胶囊栏。
+     * 现在那条搬到了顶部，底部只剩 [showTtsBar] 时临时浮起来的朗读条，
+     * 所以只需要在它出现时让位。App 自己那条 dock 在 Scaffold 里，由外层扣高度，这里不用管。
+     */
+    val contentInset = if (showTtsBar) TTS_BAR_HEIGHT else 0.dp
 
     /**
      * 关闭阅读浮层。
@@ -322,190 +303,213 @@ fun MainScreen() {
     // 谁都不需要回写谁，就没有动画被打断时来回弹跳的余地了。
 
     /**
-     * v2.6：沉浸式（edge-to-edge）。
+     * v2.9.10：两层结构 —— 顶部一条自己的导航胶囊，下面一整块内容区。
      *
-     * - `background(...)` 写在 `imePadding()` **之前**：修饰符是从左往右包，
-     *   背景属于「外层」，所以它铺满的是整屏（含状态栏 / 导航栏区域）；
-     *   而 padding 只影响里层内容。这样一条链同时做到「背景铺满」和「键盘弹起时内容上移」，
-     *   不用再套一层 Box、也就不必把下面一百多行重新缩进。
-     * - 系统栏在 MainActivity 里被设成透明，那两条区域透出来的就是这一层背景色 ——
-     *   这也是「底部白条」的根治：以前那里没有任何东西覆盖，露的是**窗口底色**。
+     * 为什么从「Box + 浮动底栏」改成「Column + 顶部条」：这四个 Tab 搬进壹号栈之后，
+     * 屏幕底部的位置要整个让给 App 自己的 dock（导航 / 阅闻 / 文章 / 链接 / 我的）。
+     * 两条栏挤在底部又矮又容易点错，所以这一条上移到顶部。
+     *
+     * 三个关键细节：
+     * ① 顶部条**不进** `imePadding()` —— 键盘弹起时它必须原地不动；
+     *    会被顶起来的只有下面那块内容区，所以 `imePadding()` 从根节点挪了进去。
+     * ② 内容区 `consumeWindowInsets(WindowInsets.statusBars)`：状态栏那一段已经被顶部条吃掉，
+     *    四个页面里各自的 `statusBarsPadding()`（v2.6 留下的）从此读到 0 ——
+     *    否则会出现「顶部条下面又空一块」的双重留白。
+     * ③ 全屏浮层（关于 / 加源 / 统计 / 缓存 / 指南 / RSSHub）仍留在 Column **之外**，
+     *    这样才能盖住顶部条、真正做到整屏。
+     *
+     * 系统栏在 MainActivity 里被设成透明，那两条区域透出来的就是这一层背景色。
      */
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .imePadding()
     ) {
-        HorizontalPager(
-            state = pagerState,
-            modifier = Modifier.fillMaxSize(),
-            // v2.13：从 0（v2.5 是 1）改成 `tabs.size` —— **四个页全部常驻组合**。
-            //
-            // 这笔账 v2.5 算反了方向：压到 0 省下的是「看不见的页面的待机开销」，
-            // 付出的却是**切换那一瞬间**的主线程成本 —— 目标页要在拖拽/滑行过程中现场组合
-            // （建 ViewModel、订阅 Room、跑排序、量一屏卡片）。
-            // 更糟的是数据没到位之前它会先画**空状态**：切到「阅源」会先闪一下
-            // 「0 个订阅源 / 还没有任何阅源」，几百毫秒后才变成真的 12 个源。
-            // 用户看到的就是「卡 + 闪」，而这一下正是他眼睛盯着的那一下。
-            //
-            // 中间试过 1（左右各养一页）：只有相邻两页受益，跨页跳转依然要现场组合。
-            // 既然是 4 个固定 Tab、跨页是常见操作（首页 → 设置一步到位），
-            // 干脆全养：滑行时零组合，只剩纯位移。
-            //
-            // ⚠️ 别因为「怕费电」再把它压回去 —— 4 个页面常驻是这个 App 的既定成本，
-            // 压下去省的那点待机开销，会以「每次点击都掉帧」的形式还给用户。
-            beyondViewportPageCount = tabs.size,
-            // ⚠️ key 必须是「可存进 Bundle 的类型」（String/Int/Parcelable/Serializable）。
-            // 之前写成 key = { tabs[it] }，传的是 Screen 对象（Home/Search…），
-            // Pager 底层会拿它去注册 SaveableStateProvider → 抛
-            // IllegalArgumentException: Type of the key ... is not supported → 一打开就闪退。
-            // 用 route（"home"/"wenjian"/…）这个稳定唯一字符串即可。
-            key = { page -> tabs.getOrNull(page)?.route ?: "page_$page" }
-        ) { page ->
-            // v2.6：首页与闻件**自己**处理顶部留白 —— 它们要做「列表从状态栏下面穿过去」
-            // 的沉浸效果，所以不能在这里统一往下压。
-            // 其余页面（阅源 / 设置）在窗口里补一层状态栏留白：沉浸式之后窗口不再自动避让，
-            // 不补的话标题会被状态栏压住。
-            val immersive = tabs[page] == Screen.Home || tabs[page] == Screen.Wenjian
+        Column(Modifier.fillMaxSize()) {
 
-            // ---------------- v2.7.3：四个页面一律穿透 ----------------
-            //
-            // 底栏现在是个**浮动胶囊**（见 `YuewenBottomBar`）—— 左右留缝、全圆角、
-            // 浮在内容之上。既然它是个「浮起来的实体」，这里就不再分「穿不穿」：
-            // 四个页面一律穿透，内容一路画到屏幕最底边，滚到底时从胶囊**下面**滑过去。
-            //
-            // v2.7 时这里还按「列表里有没有白色卡片」分了两路（只有首页 / 闻件穿透）。
-            // 那是被「底栏铺一层 `cs.background`、且横贯整屏」这个前提逼出来的补丁 ——
-            // 通栏的色带一旦跟页面比，就得逐页判断会不会出现「色差分界」。
-            // 现在收成胶囊、两条左右的缝就是天然的分界，这个前提没了；
-            // 分区对待反而制造了新的不一致（用户原话「你还不一样」）。
-            //
-            // ⚠️ 代价：底部留白必须由**每一页自己**承担（列表的 `contentPadding`、
-            // 或滚动内容末尾的 `Spacer`）。四个页面都收到了 `bottomInset = contentInset`，
-            // 一个都不能漏 —— 漏了那页的最后一项就会被胶囊压住。
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .then(if (immersive) Modifier else Modifier.statusBarsPadding())
-            ) {
-                when (tabs[page]) {
-                    Screen.Home -> HomeScreen(
-                        app = app,
-                        onOpenArticle = openArticle,
-                        // v2.4：顶栏放大镜 → 全屏搜索浮层
-                        onOpenSearch = { showSearch = true },
-                        bottomInset = contentInset
+            // ---------------- 顶部导航（v2.9.10，原底部胶囊） ----------------
+            if (barVisible) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        // 状态栏留白铺在**这里**（不是组件内）：组件只负责自己那一行，
+                        // 以后换挂载位置不必再改它的 inset 逻辑
+                        .statusBarsPadding()
+                        // 必须不透明：下面滚动的列表边缘会和状态栏文字糊在一起
+                        .background(MaterialTheme.colorScheme.background)
+                ) {
+                    YuewenTabBar(
+                        items = tabs,
+                        pagerState = pagerState,
+                        onSelect = { tab ->
+                            // v1.8：阅读时点导航 = 离开文章。
+                            // 以前只改 selectedTab，而详情浮层还严严实实盖在最上面，
+                            // 用户看到的就是「点了没反应」。现在顺手把浮层关掉。
+                            if (reading) closeReader()
+                            // v2.4：搜索浮层同理 —— 它盖在 Pager 上，不关掉点了也像「没反应」
+                            if (showSearch) showSearch = false
+                            dismissIme()
+                            goTo(tab)
+                        },
+                        unreadCount = if (showUnreadBadge) unread else 0,
+                        showIcons = showBarIcons,
+                        modifier = Modifier.fillMaxWidth()
                     )
-                    Screen.Wenjian -> WenjianScreen(
-                        app = app,
-                        onOpenArticle = openArticle,
-                        bottomInset = contentInset
-                    )
-                    Screen.Sources -> SourcesScreen(
-                        app = app,
-                        onOpenAddSource = { showAddSource = true },
-                        onOpenRssHub = { showRssHub = true },
-                        bottomInset = contentInset
-                    )
-                    Screen.Settings -> SettingsScreen(
-                        app = app,
-                        onOpenAddSource = { showAddSource = true },
-                        onOpenAbout = { showAbout = true },
-                        onOpenStats = { showStats = true },
-                        onOpenStorage = { showStorage = true },
-                        onOpenGuide = { showGuide = true },
-                        bottomInset = contentInset,
-                        // 「我的阅源」入口：直接切到「阅源」Tab（不新开页面，
-                        // 因为那个页面本来就是底部第三个 Tab，再叠一层浮层反而怪）
-                        onOpenSources = { goTo(Screen.Sources) }
-                    )
-                    else -> Unit
                 }
+            } else {
+                // 「阅读文章时也显示」关掉了 → 顶部不画导航，但状态栏那一段照样让开
+                Spacer(Modifier.windowInsetsTopHeight(WindowInsets.statusBars))
             }
-        }
 
-        // ---------------- v2.4：首页放大镜进来的全屏搜索 ----------------
-        //
-        // 刻意画在 Pager **之上、详情浮层之下**，而且底栏保持可见：
-        // 这样「搜索 → 点结果看文章 → 返回」能退回搜索结果继续翻，
-        // 同时底栏还在，用户随时可以点别的 Tab 走人（点 Tab 会顺手关掉它）。
-        if (showSearch) {
+            // ---------------- 内容区 ----------------
             Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background)
-                    .statusBarsPadding()
-                    .padding(bottom = contentInset)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    // 状态栏已被上面那条吃掉了：告诉四个页面「别再自己让一次」
+                    .consumeWindowInsets(WindowInsets.statusBars)
+                    // ⚠️ 键盘让位移到这一层：顶部导航不跟着往上跑
+                    .imePadding()
             ) {
-                SearchPane(
-                    app = app,
-                    onOpenArticle = openArticle,
-                    onBack = { showSearch = false },
-                    // 用户点放大镜就是来打字的，直接把键盘弹出来
-                    autoFocus = true
-                )
-            }
-        }
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxSize(),
+                    // v2.13：从 0（v2.5 是 1）改成 `tabs.size` —— **四个页全部常驻组合**。
+                    //
+                    // 这笔账 v2.5 算反了方向：压到 0 省下的是「看不见的页面的待机开销」，
+                    // 付出的却是**切换那一瞬间**的主线程成本 —— 目标页要在拖拽/滑行过程中现场组合
+                    // （建 ViewModel、订阅 Room、跑排序、量一屏卡片）。
+                    // 更糟的是数据没到位之前它会先画**空状态**：切到「阅源」会先闪一下
+                    // 「0 个订阅源 / 还没有任何阅源」，几百毫秒后才变成真的 12 个源。
+                    // 用户看到的就是「卡 + 闪」，而这一下正是他眼睛盯着的那一下。
+                    //
+                    // 中间试过 1（左右各养一页）：只有相邻两页受益，跨页跳转依然要现场组合。
+                    // 既然是 4 个固定 Tab、跨页是常见操作（首页 → 设置一步到位），
+                    // 干脆全养：滑行时零组合，只剩纯位移。
+                    //
+                    // ⚠️ 别因为「怕费电」再把它压回去 —— 4 个页面常驻是这个 App 的既定成本，
+                    // 压下去省的那点待机开销，会以「每次点击都掉帧」的形式还给用户。
+                    beyondViewportPageCount = tabs.size,
+                    // ⚠️ key 必须是「可存进 Bundle 的类型」（String/Int/Parcelable/Serializable）。
+                    // 之前写成 key = { tabs[it] }，传的是 Screen 对象（Home/Search…），
+                    // Pager 底层会拿它去注册 SaveableStateProvider → 抛
+                    // IllegalArgumentException: Type of the key ... is not supported → 一打开就闪退。
+                    // 用 route（"home"/"wenjian"/…）这个稳定唯一字符串即可。
+                    key = { page -> tabs.getOrNull(page)?.route ?: "page_$page" }
+                ) { page ->
+                    // ---------------- v2.9.10：四个页面顶部一律交给顶部导航 ----------------
+                    //
+                    // 以前这里按页分两路：首页 / 闻件自己处理「列表穿过状态栏」的沉浸效果，
+                    // 阅源 / 设置补一层 `statusBarsPadding()`。现在状态栏那一段已经被
+                    // 顶部导航吃过（`consumeWindowInsets`），四个页面里再问一次都是 0 ——
+                    // 那个分支已经没有意义，统一成 `fillMaxSize()`，
+                    // 以后加页面也不必记得选边。
+                    //
+                    // ⚠️ 底部留白仍由**每一页自己**承担（列表的 `contentPadding` 或末尾 `Spacer`），
+                    // 四个页面都收到了 `bottomInset = contentInset` —— 现在它只在朗读条出现时 > 0。
+                    Box(Modifier.fillMaxSize()) {
+                        when (tabs[page]) {
+                            Screen.Home -> HomeScreen(
+                                app = app,
+                                onOpenArticle = openArticle,
+                                // v2.4：顶栏放大镜 → 全屏搜索浮层
+                                onOpenSearch = { showSearch = true },
+                                bottomInset = contentInset
+                            )
+                            Screen.Wenjian -> WenjianScreen(
+                                app = app,
+                                onOpenArticle = openArticle,
+                                bottomInset = contentInset
+                            )
+                            Screen.Sources -> SourcesScreen(
+                                app = app,
+                                onOpenAddSource = { showAddSource = true },
+                                onOpenRssHub = { showRssHub = true },
+                                bottomInset = contentInset
+                            )
+                            Screen.Settings -> SettingsScreen(
+                                app = app,
+                                onOpenAddSource = { showAddSource = true },
+                                onOpenAbout = { showAbout = true },
+                                onOpenStats = { showStats = true },
+                                onOpenStorage = { showStorage = true },
+                                onOpenGuide = { showGuide = true },
+                                bottomInset = contentInset,
+                                // 「我的阅源」入口：直接切到「阅源」Tab（不新开页面，
+                                // 因为那个页面本来就是底部第三个 Tab，再叠一层浮层反而怪）
+                                onOpenSources = { goTo(Screen.Sources) }
+                            )
+                            else -> Unit
+                        }
+                    }
+                }
 
-        // 详情浮层：底栏若保持显示，正文底部要留出同样的 inset，别被胶囊压住
-        if (reading) {
-            DetailScreen(
-                app = app,
-                initialLink = detailLink!!,
-                onBack = { detailLink = null },
-                bottomInset = if (barVisible) contentInset else 0.dp
-            )
-        }
+                // ---------------- v2.4：首页放大镜进来的全屏搜索 ----------------
+                //
+                // 刻意画在 Pager **之上、详情浮层之下**，而且底栏保持可见：
+                // 这样「搜索 → 点结果看文章 → 返回」能退回搜索结果继续翻，
+                // 同时底栏还在，用户随时可以点别的 Tab 走人（点 Tab 会顺手关掉它）。
+                if (showSearch) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background)
+                            .statusBarsPadding()
+                            .padding(bottom = contentInset)
+                    ) {
+                        SearchPane(
+                            app = app,
+                            onOpenArticle = openArticle,
+                            onBack = { showSearch = false },
+                            // 用户点放大镜就是来打字的，直接把键盘弹出来
+                            autoFocus = true
+                        )
+                    }
+                }
 
-        // ---------------- v2.0：后台朗读悬浮条 ----------------
-        if (showTtsBar) {
-            TtsNowPlayingBar(
-                title = ttsTitle,
-                paused = ttsPaused,
-                onToggle = { app.tts.toggle() },
-                onOpen = { ttsLink?.let { detailLink = it } },
-                onStop = { app.tts.stop() },
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = BAR_INSET + navBarInset)
-            )
-        }
+                // 详情浮层：只在朗读条浮起来时让出底部那一段。
+                // 正常状态下屏幕底部是 App 自己的 dock，它的高度已经在 Scaffold 外层扣掉了，
+                // 这里再让一次会白白多出一条空白。
+                if (reading) {
+                    DetailScreen(
+                        app = app,
+                        initialLink = detailLink!!,
+                        onBack = { detailLink = null },
+                        bottomInset = contentInset
+                    )
+                }
 
-        // 底栏画在详情之上，所以「阅读时显示底栏」才真的点得到
-        if (barVisible) {
-            YuewenBottomBar(
-                items = tabs,
-                pagerState = pagerState,
-                onSelect = { tab ->
-                    // v1.8：阅读时点底栏 = 离开文章。
-                    // 以前这里只改 selectedTab，而详情浮层还严严实实盖在最上面，
-                    // 用户看到的就是「点了没反应」。现在顺手把浮层关掉，底栏才真的可用。
-                    if (reading) closeReader()
-                    // v2.4：搜索浮层同理 —— 它盖在 Pager 上，不关掉的话点底栏也像「没反应」
-                    if (showSearch) showSearch = false
-                    dismissIme()
-                    goTo(tab)
-                },
-                unreadCount = if (showUnreadBadge) unread else 0,
-                showIcons = showBarIcons,
-                // v2.6.0：底栏不再收 `glass` —— 它按用户要求做成了「没有自己的底」，
-                // 玻璃开关从此只管首页顶栏和闻件标签栏。
-                modifier = Modifier.align(Alignment.BottomCenter)
-            )
-        }
-
-        // 全屏浮层：关于 / 添加阅源 / 阅读统计 / 缓存管理 / 新手指南（覆盖底栏，独立于 Pager）
+                // ---------------- v2.0：后台朗读悬浮条 ----------------
+                if (showTtsBar) {
+                    TtsNowPlayingBar(
+                        title = ttsTitle,
+                        paused = ttsPaused,
+                        onToggle = { app.tts.toggle() },
+                        onOpen = { ttsLink?.let { detailLink = it } },
+                        onStop = { app.tts.stop() },
+                        // 2.9.10：底部那条自己的导航条搬到顶部了，朗读条直接贴着 App 的 dock 浮起来
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp)
+                    )
+                }
+            }   // ← 内容区（weight(1f) 那个 Box）结束
+        }       // ← Column 结束
+        // 全屏浮层：关于 / 添加阅源 / 阅读统计 / 缓存管理 / 新手指南
+        //
+        // 放在 Column **之外**（v2.9.10）：它们要盖住顶部那条导航，才能算真的「整屏」。
+        // 也因此根节点不再套 `imePadding()`（那是给内容区的），这里每层自己补一份 ——
+        // 「添加阅源」「RSSHub」里都有输入框，不补的话键盘会把底部按钮顶出去。
         //
         // v2.6：每层都套一个 `systemBarsPadding()` 的 Box —— 沉浸式之后窗口不再自动避让系统栏，
         // 不补这一层的话浮层标题会被状态栏压住、底部的按钮会被手势条压住。
         // 这些页面的底色本来就是 `colorScheme.background`，和根容器完全一致，
         // 所以上下两条空出来的地方看不出接缝。
-        if (showStats) Box(Modifier.systemBarsPadding()) { StatsScreen(app = app, onBack = { showStats = false }) }
-        if (showStorage) Box(Modifier.systemBarsPadding()) { StorageScreen(app = app, onBack = { showStorage = false }) }
-        if (showAbout) Box(Modifier.systemBarsPadding()) { AboutScreen(app = app, onBack = { showAbout = false }) }
-        if (showGuide) Box(Modifier.systemBarsPadding()) { GuideScreen(app = app, onBack = { showGuide = false }) }
-        if (showAddSource) Box(Modifier.systemBarsPadding()) { AddSourceScreen(app = app, onBack = { showAddSource = false }) }
+        if (showStats) Box(Modifier.systemBarsPadding().imePadding()) { StatsScreen(app = app, onBack = { showStats = false }) }
+        if (showStorage) Box(Modifier.systemBarsPadding().imePadding()) { StorageScreen(app = app, onBack = { showStorage = false }) }
+        if (showAbout) Box(Modifier.systemBarsPadding().imePadding()) { AboutScreen(app = app, onBack = { showAbout = false }) }
+        if (showGuide) Box(Modifier.systemBarsPadding().imePadding()) { GuideScreen(app = app, onBack = { showGuide = false }) }
+        if (showAddSource) Box(Modifier.systemBarsPadding().imePadding()) { AddSourceScreen(app = app, onBack = { showAddSource = false }) }
         // 放在最后 = 画在最上层；从「添加阅源」页里也能进 RSSHub 而不被盖住
-        if (showRssHub) Box(Modifier.systemBarsPadding()) { RssHubScreen(app = app, onBack = { showRssHub = false }) }
+        if (showRssHub) Box(Modifier.systemBarsPadding().imePadding()) { RssHubScreen(app = app, onBack = { showRssHub = false }) }
     }
 }
 

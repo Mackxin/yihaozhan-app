@@ -85,7 +85,7 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
      * 两个字的短词，本来也不需要图标辅助）。去掉图标之后底栏收成四个等距的短词，
      * 干净、也不挤。想要图标的人可以在设置里打开。
      *
-     * ⚠️ 默认值只在**一处**决定（下面的 `barIconsFlow`）。UI 侧的 `YuewenBottomBar`
+     * ⚠️ 默认值只在**一处**决定（下面的 `barIconsFlow`）。UI 侧的 `YuewenTabBar`
      * 参数默认值跟着写 `false` 只是为了「没传就算关」，不要把它当成第二个真相来源。
      */
     private val KEY_BAR_ICONS = booleanPreferencesKey("bar_icons")

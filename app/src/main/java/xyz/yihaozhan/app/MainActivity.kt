@@ -733,8 +733,9 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
             noteOpen || todoOpen || pregOpen || savedOpen || curId == TAB_READER
     ) {
         when {
-            /* 2.9.9：阅闻页没有站点底栏（让位给阅闻自己的胶囊），返回键在这儿
-               先回首页 —— 不然按一下直接把 App 干掉，看着像崩了 */
+            /* 阅闻页：返回键先回站点首页，不直接退 App ——
+               （阅闻自己的子页（设置 / 闻件 里的分栏）由 MainScreen 内部的 BackHandler
+               先逐级退回它自己的首页，退到首页后才轮到这一条） */
             webUrl == null && openPost == null && !ideaOpen && !aboutOpen && !footOpen &&
                 !helpOpen && !logOpen && !exOpen && !checkOpen && !musicOpen &&
                 !noteOpen && !todoOpen && !pregOpen && !savedOpen && curId == TAB_READER -> goTab(0)
@@ -803,10 +804,10 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                         /* 底栏这会儿在不在（网页预览与阅读页可以让位）—— 迷你条要据此决定
                            自己是不是最底下那个元素、要不要让开系统手势条 */
                         val dockOn = (webUrl == null || webDock) &&
-                            (openPost == null || prefs.dockInReader) &&
-                            /* 2.9.9：阅闻页自己有一颗浮动胶囊底栏（首页 / 闻件 / 阅源 / 设置），
-                               再叠一条我们的就是两层栏，又挤又乱 —— 这一页让位。 */
-                            curId != TAB_READER
+                            (openPost == null || prefs.dockInReader)
+                        /* 2.9.10：阅闻页不再让位 —— 它自己那条「首页 / 闻件 / 阅源 / 设置」
+                           已经搬到屏幕顶部，底部这个位置就该是 App 的 dock。
+                           （2.9.9 时它还是一条浮动胶囊，两条叠一起会挤，所以当时让位了。） */
                         /* 音乐还在放、人已经离开音乐页 —— 底栏上面贴一条迷你条（2.8.3）。
                            放进 bottomBar 而不是做成浮层：它占的高度会被 Scaffold 算进内容区
                            padding，不管在哪个页面都不会盖住正文最后一行。 */

@@ -320,7 +320,7 @@ data class ReaderPalette(
  * 于是「设置里手动选了深色、系统还是浅色」时，阅读页拿到的是下面那个硬编码的浅色底，
  * 用户反馈「深色模式的时候文章内容界面没有变成深色」。
  *
- * 同一个教训在 [xyz.yihaozhan.app.reader.ui.components.YuewenBottomBar] 也踩过：
+ * 同一个教训在 [xyz.yihaozhan.app.reader.ui.components.YuewenTabBar] 也踩过：
  * **要判断深浅就读当前生效的底色，别问系统。**
  * `MaterialTheme.colorScheme` 已经是由 App 主题设置（浅色 / 深色 / 跟随系统）算好的结果，
  * 再自己去问一次系统，就是第二份真相，迟早对不上。
