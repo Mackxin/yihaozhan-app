@@ -102,7 +102,18 @@ class Prefs private constructor(ctx: Context) {
        2.9.1：标题又变回纯文字（分类名 + 一句摘要），跟网页端一致；
        网页端是**全铺开**的 —— 折着进来只看到一列光秃秃的标题，反而像内容没了。
        所以默认改回展开。
-       只影响没点过这个开关的人：点过的话盘里已经存了自己的选择，这里不动它。 */
+       2.9.8：默认值改回 false 还不够 —— 2.7.8～2.9.0 那几版把 true 写进了盘里，
+       升级上来的机器还是折的。这里做**一次性迁移**：把旧默认值洗成展开，
+       之后用户自己在设置里关掉就尊重他的选择（标记已迁移，不再动）。 */
+    init {
+        if (!sp.getBoolean("navExpandedMigrated", false)) {
+            sp.edit()
+                .putBoolean("navCollapsed", false)
+                .putBoolean("navExpandedMigrated", true)
+                .apply()
+        }
+    }
+
     var navCollapsed by mutableStateOf(sp.getBoolean("navCollapsed", false))
         private set
 
