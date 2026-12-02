@@ -37,17 +37,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import xyz.yihaozhan.app.data.AppPayload
 import xyz.yihaozhan.app.data.FeedItem
 import xyz.yihaozhan.app.data.LinkItem
 import xyz.yihaozhan.app.data.Post
+import xyz.yihaozhan.app.data.SponsorCode
 import java.util.Random
 
 /**
@@ -381,6 +385,10 @@ private fun SponsorCard(
             )
         }
         val codes = home.sponsorCodes.filter { it.src.isNotBlank() }
+        /* 2.9.13：点一下收款码全屏放大。首页那张只有 132dp，手机屏幕小、扫码对不上焦，
+           放大到接近满宽才扫得动（白底是必须的 —— 深色主题下二维码贴在灰底上，
+           相机识别率会明显下降）。 */
+        var zoomed by remember { mutableStateOf<SponsorCode?>(null) }
         if (codes.isNotEmpty()) {
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -391,10 +399,7 @@ private fun SponsorCard(
                             .clip(RoundedCornerShape(pal.rMd.dp))
                             .background(pal.glassHi)
                             .padding(8.dp)
-                            .then(
-                                if (c.link.isNotBlank()) Modifier.clickable { onOpen(c.link) }
-                                else Modifier
-                            ),
+                            .clickable { zoomed = c },
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         RemoteImg(
@@ -413,6 +418,42 @@ private fun SponsorCard(
         if (home.sponsorNote.isNotBlank()) {
             Spacer(Modifier.height(8.dp))
             Text(home.sponsorNote, fontSize = 11.sp, color = pal.mute)
+        }
+        /* 放大的那张：白底 + 接近满宽，扫得动就好，不加捏合手势（二维码不需要缩放交互，
+           多一层手势反而容易在关闭时误触）。 */
+        val z = zoomed
+        if (z != null) {
+            val boxSize = (LocalConfiguration.current.screenWidthDp - 96).coerceIn(220, 320).dp
+            Dialog(onDismissRequest = { zoomed = null }) {
+                Column(
+                    Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color.White)
+                        .padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    RemoteImg(src = z.src, size = boxSize)
+                    if (z.label.isNotBlank()) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            z.label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF1B1B1B)
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text("点空白处关闭", fontSize = 11.sp, color = Color(0xFF8C8C8C))
+                    if (z.link.isNotBlank()) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            "在浏览器打开", fontSize = 12.sp, color = Color(0xFF2A5BD7),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(99.dp))
+                                .clickable { zoomed = null; onOpen(z.link) }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
         }
         Spacer(Modifier.height(10.dp))
         Row(
