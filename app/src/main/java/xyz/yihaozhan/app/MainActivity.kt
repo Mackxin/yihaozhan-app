@@ -1065,6 +1065,9 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                                 },
                                 /* 2.9.9：那颗星星现在开内置的收藏页 —— 底栏那一格已经是阅闻了 */
                                 onSaved = { savedOpen = true },
+                                /* 2.9.14：聊天室（顶栏最左那颗）—— 站点 #/chat 在内置浏览器里打开，
+                                   跟网页端同一个页面、同一套房间，不额外做原生版。 */
+                                onChat = { open(data.site.url.trimEnd('/') + "/#/chat") },
                                 onTheme = { prefs.updateTheme(if (dark) "light" else "dark") },
                                 onOpenSearch = { searchOpen = true },
                                 filter = filter,

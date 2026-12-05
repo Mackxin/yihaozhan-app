@@ -16,8 +16,8 @@ android {
         applicationId = "xyz.yihaozhan.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 54
-        versionName = "2.9.13"
+        versionCode = 55
+        versionName = "2.9.14"
     }
 
     buildTypes {

@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LightMode
@@ -66,7 +67,7 @@ private const val MAX_TOP_LINKS = 5
  *   ① 品牌行：站名 16.5sp/700/字距 .06em，右侧三颗 38dp 动作键（刷新 / 稍后读 / 白天黑夜）
  *   ② 搜索行：40dp 全圆角搜索条（左图标 + 占位文案），右边一颗同样高的筛选胶囊
  *
- * 三颗动作键对应站点顶栏那三颗：✨ 灵感随记、🕐 稍后读、🌙 白天/黑夜。
+ * 三颗动作键对应站点顶栏那几颗：💬 聊天室、↻ 刷新、🕐 稍后读、🌙 白天/黑夜。
  * 搜索框在 App 里不就地展开结果，点了打开全屏搜索层 —— 手机上键盘一起来就占半屏，
  * 下拉浮层在键盘上面只剩一条缝，不如整屏给结果。
  */
@@ -80,6 +81,8 @@ fun TopBar(
     onLink: (SiteLink) -> Unit = {},
     onSaved: () -> Unit,
     onTheme: () -> Unit,
+    /* 2.9.14：聊天室入口，跟网页端同一位置（站名之后的第一颗 38dp 键） */
+    onChat: () -> Unit = {},
     onOpenSearch: () -> Unit,
     filter: TopFilter? = null,
     /* 2.9.5：下拉刷新改成搜索框右侧一颗**显式按钮**（小宝 2026-11-28：
@@ -152,6 +155,9 @@ fun TopBar(
                    手指落点也更容易摸到。
                    ⚠️ 尺寸必须跟 [TopAction] 一致（38dp / 圆角 12 / 图标 18），
                    早先它是贴着搜索条的 40dp，混排会看出高低差。 */
+                /* 2.9.14：聊天室（最左那颗）—— 网页端顶栏同一位置，点开是站点 #/chat。 */
+                TopAction(icon = Icons.Rounded.ChatBubbleOutline) { onChat() }
+                Spacer(Modifier.width(8.dp))
                 RefreshAction(refreshing, onRefresh)
                 if (top.saved) {
                     Spacer(Modifier.width(8.dp))
