@@ -24,6 +24,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -473,6 +475,7 @@ private fun HeadIcon(
 
 /* ---------------- 房间面板：开新房间 / 输码 / 回大厅 ---------------- */
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RoomPanel(
     room: String,
@@ -522,7 +525,6 @@ private fun RoomPanel(
             "当前房间",
             fontSize = 10.sp, color = pal.mute, letterSpacing = .6.sp
         )
-
         /* 当前房间 + 复制链接 */
         Row(
             Modifier
@@ -545,6 +547,27 @@ private fun RoomPanel(
                 modifier = Modifier.weight(1f)
             )
             HeadIcon(Icons.Rounded.ContentCopy, "复制邀请链接", pal.dim) { copyLink() }
+        }
+
+        /* 在线成员（2.9.17）：自己排第一颗并带「我」标记，其余按最后一次说话从新到旧。
+           最多铺 11 颗，多出来的折成「+N」—— 面板是 expandVertically 展开的，
+           人一多就长成一堵墙，把下面的消息区整个顶下去。 */
+        val others = ChatHub.members.value
+        val shown = others.take(11)
+        val more = others.size - shown.size
+
+        Text(
+            "在线成员 · " + (others.size + 1),
+            fontSize = 10.sp, color = pal.mute, letterSpacing = .6.sp
+        )
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            MemChip(ChatHub.name.value.ifBlank { "我" }, me = true)
+            shown.forEach { MemChip(it, me = false) }
+            if (more > 0) MemChip("还有 $more 人", me = false, dot = false)
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -588,6 +611,52 @@ private fun RoomPanel(
             "房间码只有拿到链接的人知道。消息不保存，关掉窗口就没了。",
             fontSize = 10.sp, lineHeight = 15.sp, color = pal.mute
         )
+    }
+}
+
+@Composable
+private fun MemChip(text: String, me: Boolean, dot: Boolean = true) {
+    val pal = LocalXyPal.current
+    Row(
+        Modifier
+            .height(24.dp)
+            .clip(CircleShape)
+            .background(
+                when {
+                    me -> if (pal.dark) Color.White.copy(alpha = .11f) else Color.Black.copy(alpha = .07f)
+                    else -> if (pal.dark) Color.White.copy(alpha = .05f) else Color.Black.copy(alpha = .03f)
+                }
+            )
+            .border(1.dp, pal.outline.copy(alpha = .45f), CircleShape)
+            .padding(horizontal = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (dot) {
+            Box(
+                Modifier
+                    .size(5.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF3DDC8F))
+            )
+            Spacer(Modifier.width(5.dp))
+        }
+        Text(
+            text,
+            fontSize = 11.5.sp,
+            fontWeight = if (me) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (me) pal.text else pal.dim,
+            maxLines = 1
+        )
+        if (me) {
+            Spacer(Modifier.width(5.dp))
+            Text(
+                "我",
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = pal.inkA1,
+                maxLines = 1
+            )
+        }
     }
 }
 

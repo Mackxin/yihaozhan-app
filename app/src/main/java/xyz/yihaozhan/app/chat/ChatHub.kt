@@ -74,6 +74,11 @@ object ChatHub {
     /** 房间里在线人数（含自己） */
     val online = mutableStateOf(1)
 
+    /** 房间里其他人的名字，按最后一次心跳从新到旧（不含自己）。
+        2.9.17：房间面板里的「在线成员」直接读这个 —— 不再自己数 peers，
+        那边是 HashMap，没顺序，拿出来排不出「谁刚说话」。 */
+    val members = mutableStateOf<List<String>>(emptyList())
+
     /** 昵称，空串 = 还没取名字 */
     val name = mutableStateOf("")
 
@@ -152,6 +157,7 @@ object ChatHub {
         sent.clear()
         peers.clear()
         peerNames.clear()
+        members.value = emptyList()
         unread.value = 0
         myId = "a" + rid(10)
         room.value = r
@@ -169,6 +175,7 @@ object ChatHub {
         msgs.clear()
         peers.clear()
         peerNames.clear()
+        members.value = emptyList()
         online.value = 1
         unread.value = 0
     }
@@ -463,6 +470,13 @@ object ChatHub {
 
     private fun paintPeople() {
         online.value = peers.size + 1
+        /* 按最后心跳时间排 —— 刚说话的人排前面，跟网页端同一个规则。
+           名字可能重复（两个「访客813」），所以不 distinct，重复就并排显示两个。 */
+        val now = System.currentTimeMillis()
+        members.value = peers.entries
+            .filter { now - it.value <= PEER_TTL }
+            .sortedByDescending { it.value }
+            .mapNotNull { peerNames[it.key] }
     }
 
     private fun addMsg(m: ChatMsg) {
