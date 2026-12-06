@@ -85,9 +85,11 @@ import xyz.yihaozhan.app.data.Notes
 import xyz.yihaozhan.app.data.Prefs
 import xyz.yihaozhan.app.data.Repo
 import xyz.yihaozhan.app.data.UpdateRepo
+import xyz.yihaozhan.app.chat.ChatHub
 import xyz.yihaozhan.app.ui.AboutScreen
 import xyz.yihaozhan.app.ui.AuroraBackground
 import xyz.yihaozhan.app.ui.ChangelogScreen
+import xyz.yihaozhan.app.ui.ChatOverlay
 import xyz.yihaozhan.app.ui.CheckScreen
 import xyz.yihaozhan.app.ui.LocalOpenTag
 import xyz.yihaozhan.app.ui.TagScreen
@@ -431,6 +433,15 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
     var todoOpen by rememberSaveable { mutableStateOf(false) }
     /* 孕期全程管理（2.9.6）：以前是 WebView 打开站点那个单页工具，现在原生了 */
     var pregOpen by rememberSaveable { mutableStateOf(false) }
+
+    /* 2.9.15：聊天室不再是「跳到网页」，改成内置浮窗 ——
+       点顶栏那颗气泡，右下角浮出来，翻页也不消失（连接不断）。
+       min = 收成小胶囊，zoom = 放大到接近整屏。 */
+    var chatOpen by rememberSaveable { mutableStateOf(false) }
+    var chatMin by rememberSaveable { mutableStateOf(false) }
+    var chatZoom by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) { ChatHub.loadName(context) }
+
     val notes = remember { Notes.of(context) }
     LaunchedEffect(Unit) { notes.migrateFromWeb(context) }
 
@@ -444,7 +455,22 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
     val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current
     DisposableEffect(lifecycle) {
         val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
-            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) vm.onForeground()
+            when (e) {
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> {
+                    vm.onForeground()
+                    /* 2.9.15：回到前台，聊天的 WebSocket 要是不在了就重连 */
+                    ChatHub.reconnectIfNeeded()
+                }
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
+                    /* 真退到后台才断（下拉通知栏、分屏切一下都还该连着）。
+                       聊天本来就不存历史，回来重连时漏掉的几条没法补 —— 这是这套设计的代价。
+                       切主题会重建 Activity，那也算 ON_STOP —— 但人还看着同一页，
+                       这时候断线要多等好几秒重连，没必要，跳过。 */
+                    val act = context as? android.app.Activity
+                    if (act?.isChangingConfigurations != true) ChatHub.pause()
+                }
+                else -> {}
+            }
         }
         lifecycle.lifecycle.addObserver(obs)
         onDispose { lifecycle.lifecycle.removeObserver(obs) }
@@ -797,6 +823,25 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
         musicOpen = true
     }
 
+    /* 2.9.15：顶栏那颗气泡 —— 没开就开、展开中就收成胶囊、收着就重新展开 */
+    val toggleChat: () -> Unit = {
+        when {
+            chatOpen && !chatMin -> chatMin = true
+            chatOpen && chatMin -> chatMin = false
+            else -> {
+                chatOpen = true
+                chatMin = false
+                chatZoom = false
+                val n = ChatHub.name.value
+                /* 名字还没填的先不连 —— 交给浮窗里的「取个名字」，填完再进大厅，
+                   免得大厅里先冒出一个「匿名」又改名。 */
+                if (n.isNotBlank() && ChatHub.state.value != "open") {
+                    ChatHub.join(ChatHub.LOBBY, n)
+                }
+            }
+        }
+    }
+
     Box(Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalOpenTag provides { t -> tagOpen = t }) {
             Scaffold(
@@ -1065,9 +1110,13 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                                 },
                                 /* 2.9.9：那颗星星现在开内置的收藏页 —— 底栏那一格已经是阅闻了 */
                                 onSaved = { savedOpen = true },
-                                /* 2.9.14：聊天室（顶栏最左那颗）—— 站点 #/chat 在内置浏览器里打开，
-                                   跟网页端同一个页面、同一套房间，不额外做原生版。 */
-                                onChat = { open(data.site.url.trimEnd('/') + "/#/chat") },
+                                /* 2.9.15：聊天室（顶栏最左那颗）改成本内置浮窗。
+                                   2.9.14 时是拿 WebView 打开站点 #/chat —— 那是「跳走一页」，
+                                   聊完还得返回，不像聊天窗；而且 WebView 里 Pages 的
+                                   index.html 有 10 分钟缓存，新版常常看不到。
+                                   现在协议照旧（公共 MQTT、同一个 topic），只是界面原生画，
+                                   跟网页端的人能互相看见。 */
+                                onChat = { toggleChat() },
                                 onTheme = { prefs.updateTheme(if (dark) "light" else "dark") },
                                 onOpenSearch = { searchOpen = true },
                                 filter = filter,
@@ -1165,6 +1214,25 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                             }
                         }
                     }
+
+                    /* 2.9.15：聊天浮窗 —— 贴内容区右下角。
+                       放在内容区（已经让过状态栏和底栏）里，就不会压住底栏那排页签；
+                       它在 `when` 外面：翻页时页面整块换掉，浮窗不重新组合，连接也就断不了。 */
+                    ChatOverlay(
+                        open = chatOpen,
+                        min = chatMin,
+                        zoom = chatZoom,
+                        onMinimize = { chatMin = true },
+                        onRestore = { chatMin = false },
+                        onZoomChange = { chatZoom = it },
+                        onClose = {
+                            chatOpen = false
+                            chatMin = false
+                            chatZoom = false
+                            /* 走之前喊 bye，别人的在线列表立刻少一个 */
+                            ChatHub.leave()
+                        }
+                    )
                 }
             }
         }
