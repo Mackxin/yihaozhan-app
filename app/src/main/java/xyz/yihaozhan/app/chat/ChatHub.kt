@@ -144,6 +144,9 @@ object ChatHub {
             unread.value = 0
             return
         }
+        /* 换房间前先喊一声 bye：不喊的话，旧房间里的人要干等 24 秒心跳超时
+           才看见你消失 —— 跟网页端 disconnect() 一个道理 */
+        if (state.value == "open") publish(JSONObject().put("t", "bye").put("i", myId))
         closeSocket()
         msgs.clear()
         sent.clear()
@@ -523,7 +526,16 @@ object ChatHub {
     fun normRoom(r: String): String =
         r.replace(Regex("[^A-Za-z0-9]"), "").uppercase().take(24)
 
-    fun newRoom(): String = rid(8).uppercase()
+    /* 房间码：去掉 0/o/1/i/l 这类念出来会搞混的字符，跟网页端同一套字母表。
+       以前直接用 rid(8).uppercase()，会生成「01LI0O」这种东西，
+       口头报码时对方十次有三次听错。 */
+    private const val ROOM_ALPHA = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+
+    fun newRoom(): String {
+        val sb = StringBuilder(8)
+        repeat(8) { sb.append(ROOM_ALPHA[(Math.random() * ROOM_ALPHA.length).toInt()]) }
+        return sb.toString()
+    }
 }
 
 /** 一条消息。不做持久化 —— 只活在 ChatHub.msgs 这个数组里 */

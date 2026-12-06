@@ -823,22 +823,39 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
         musicOpen = true
     }
 
-    /* 2.9.15：顶栏那颗气泡 —— 没开就开、展开中就收成胶囊、收着就重新展开 */
-    val toggleChat: () -> Unit = {
-        when {
-            chatOpen && !chatMin -> chatMin = true
-            chatOpen && chatMin -> chatMin = false
-            else -> {
-                chatOpen = true
-                chatMin = false
-                chatZoom = false
-                val n = ChatHub.name.value
-                /* 名字还没填的先不连 —— 交给浮窗里的「取个名字」，填完再进大厅，
-                   免得大厅里先冒出一个「匿名」又改名。 */
-                if (n.isNotBlank() && ChatHub.state.value != "open") {
-                    ChatHub.join(ChatHub.LOBBY, n)
+    /* 2.9.15：顶栏那颗气泡 —— 没开就开、展开中就收成胶囊、收着就重新展开。
+       2.9.16：整个 lambda 用 remember 钉住 —— 每次重组新建一个 lambda 会让
+       ChatOverlay 跟着白重组一遍（它参数一变就跳过不了）。 */
+    val toggleChat: () -> Unit = remember {
+        {
+            when {
+                chatOpen && !chatMin -> chatMin = true
+                chatOpen && chatMin -> chatMin = false
+                else -> {
+                    chatOpen = true
+                    chatMin = false
+                    chatZoom = false
+                    val n = ChatHub.name.value
+                    /* 名字还没填的先不连 —— 交给浮窗里的「取个名字」，填完再进大厅，
+                       免得大厅里先冒出一个「匿名」又改名。 */
+                    if (n.isNotBlank() && ChatHub.state.value != "open") {
+                        ChatHub.join(ChatHub.LOBBY, n)
+                    }
                 }
             }
+        }
+    }
+    /* 浮窗那几个回调同样钉住：不然内容区每重组一次，浮窗就跟着重画一次 */
+    val onChatMin: () -> Unit = remember { { chatMin = true } }
+    val onChatRestore: () -> Unit = remember { { chatMin = false } }
+    val onChatZoom: (Boolean) -> Unit = remember { { v -> chatZoom = v } }
+    val onChatClose: () -> Unit = remember {
+        {
+            chatOpen = false
+            chatMin = false
+            chatZoom = false
+            /* 走之前喊 bye，别人的在线列表立刻少一个 */
+            ChatHub.leave()
         }
     }
 
@@ -1222,16 +1239,10 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                         open = chatOpen,
                         min = chatMin,
                         zoom = chatZoom,
-                        onMinimize = { chatMin = true },
-                        onRestore = { chatMin = false },
-                        onZoomChange = { chatZoom = it },
-                        onClose = {
-                            chatOpen = false
-                            chatMin = false
-                            chatZoom = false
-                            /* 走之前喊 bye，别人的在线列表立刻少一个 */
-                            ChatHub.leave()
-                        }
+                        onMinimize = onChatMin,
+                        onRestore = onChatRestore,
+                        onZoomChange = onChatZoom,
+                        onClose = onChatClose
                     )
                 }
             }
