@@ -320,11 +320,11 @@ fun MainScreen() {
      *
      * 系统栏在 MainActivity 里被设成透明，那两条区域透出来的就是这一层背景色。
      */
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-    ) {
+    /* 2.9.19：这层**不铺底色**了。壹号栈整页底色是「极光」（AuroraBackground，
+       三团蓝紫青光晕），以前阅闻在这里又铺了一层纯色 background，正好把那三团光盖死 ——
+       于是同一个 App 里，别的页是「浮在光上的玻璃」，这一页是「干板上的卡片」。
+       现在让它透出来，卡片才是同一块玻璃。 */
+    Box(modifier = Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
 
             // ---------------- 顶部导航（v2.9.10，原底部胶囊） ----------------
@@ -335,8 +335,8 @@ fun MainScreen() {
                         // 状态栏留白铺在**这里**（不是组件内）：组件只负责自己那一行，
                         // 以后换挂载位置不必再改它的 inset 逻辑
                         .statusBarsPadding()
-                        // 必须不透明：下面滚动的列表边缘会和状态栏文字糊在一起
-                        .background(MaterialTheme.colorScheme.background)
+                        /* 2.9.19：透出极光。列表从这一条下面开始画（contentPadding 顶到位），
+                           不会从状态栏底下穿出来，所以不需要再拿实色把这层封住。 */
                 ) {
                     YuewenTabBar(
                         items = tabs,

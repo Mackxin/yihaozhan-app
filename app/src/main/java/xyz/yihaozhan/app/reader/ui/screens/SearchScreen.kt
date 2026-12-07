@@ -1,6 +1,7 @@
 package xyz.yihaozhan.app.reader.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -40,6 +42,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -48,6 +51,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import xyz.yihaozhan.app.ui.LocalXyPal
+import xyz.yihaozhan.app.ui.XY_INK
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import xyz.yihaozhan.app.YiApp
@@ -57,6 +63,8 @@ import xyz.yihaozhan.app.reader.ui.components.EmptyState
 import xyz.yihaozhan.app.reader.ui.util.rememberImeDismiss
 import xyz.yihaozhan.app.reader.ui.viewmodel.SearchViewModel
 import kotlinx.coroutines.delay
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.shape.RoundedCornerShape
 
 /**
  * 「闻件 → 搜索」这一栏（v2.0）。
@@ -195,35 +203,18 @@ fun SearchPane(
                     contentPadding = PaddingValues(end = 8.dp)
                 ) {
                     item {
-                        val selected = sourceFilter == null
-                        FilterChip(
-                            selected = selected,
-                            onClick = { vm.clearSourceFilter() },
-                            label = { Text("全部") },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = cs.primaryContainer,
-                                selectedLabelColor = cs.onPrimaryContainer
-                            )
+                        SourceChip(
+                            label = "全部",
+                            active = sourceFilter == null,
+                            onClick = { vm.clearSourceFilter() }
                         )
                     }
                     items(sources, key = { it.id }) { s ->
-                        val selected = sourceFilter == s.name
-                        FilterChip(
-                            selected = selected,
-                            onClick = { vm.toggleSourceFilter(s.name) },
-                            label = { Text(s.name) },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Filled.RssFeed,
-                                    contentDescription = null,
-                                    tint = if (selected) cs.onPrimaryContainer else cs.primary,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = cs.primaryContainer,
-                                selectedLabelColor = cs.onPrimaryContainer
-                            )
+                        SourceChip(
+                            label = s.name,
+                            active = sourceFilter == s.name,
+                            withIcon = true,
+                            onClick = { vm.toggleSourceFilter(s.name) }
                         )
                     }
                 }
@@ -243,15 +234,15 @@ fun SearchPane(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         recent.forEach { r ->
-                            FilterChip(
-                                selected = false,
+                            SourceChip(
+                                label = r,
+                                active = false,
                                 // 点历史词 = 词填好、结果出来，人接下来要看的是列表，不是键盘
                                 onClick = {
                                     vm.setQuery(r)
                                     vm.submit(r)
                                     dismissIme()
-                                },
-                                label = { Text(r) }
+                                }
                             )
                         }
                     }
@@ -300,5 +291,50 @@ fun SearchPane(
                 }
             }
         }
+    }
+}
+
+/**
+ * 来源胶囊（2.9.19）。
+ *
+ * 与 App 的 TagChip / HeadPill 同一套：未选 = 玻璃底 + 次级字色，选中 = 蓝紫青渐变 + 近黑字。
+ * 以前的 M3 `FilterChip` 带一圈描边，深色下就是「几个灰线圈起词」，和 App 里所有胶囊都不是一家人。
+ */
+@Composable
+private fun SourceChip(
+    label: String,
+    active: Boolean,
+    withIcon: Boolean = false,
+    onClick: () -> Unit
+) {
+    val pal = LocalXyPal.current
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(99.dp))
+            .then(if (active) Modifier.background(pal.grad()) else Modifier.background(pal.glass))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 12.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (withIcon) {
+            Icon(
+                Icons.Filled.RssFeed,
+                contentDescription = null,
+                tint = if (active) XY_INK else pal.inkA1,
+                modifier = Modifier.size(14.dp)
+            )
+            Spacer(Modifier.width(5.dp))
+        }
+        Text(
+            label,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = if (active) XY_INK else pal.dim,
+            maxLines = 1
+        )
     }
 }

@@ -37,6 +37,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -45,6 +46,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import xyz.yihaozhan.app.reader.ui.navigation.Screen
+import xyz.yihaozhan.app.ui.LocalXyPal
+import xyz.yihaozhan.app.ui.XY_INK
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -167,9 +170,14 @@ fun YuewenTabBar(
     // ⚠️ 于是「浮起来」这件事**只能靠投影**（浅色主题下 10dp），底色本身是不帮忙的。
     // 深色主题里深色投影压在深色底上完全看不见，只能用一层极淡的提亮补轮廓 ——
     // 6% 是实测能看出边界、又不会被看成「一块灰板」的最小值。
-    val pillBg = if (isDark) lerp(cs.background, cs.onBackground, 0.06f) else cs.background
-    // 未选中：回到主题自己的次级色（深墨胶囊那版的固定浅灰已不再需要）
-    val pillIdle = cs.onSurfaceVariant
+    /* 2.9.19：跟 App 的胶囊同一套颜色 —— 底 pal.glass（比页面底色亮一档，
+       一眼能看出「这是一条控件」），高亮块用蓝紫青渐变 + 近黑字。
+       以前底 = 页面同色（只靠投影区分），高亮 = 实心深蓝，整条看着像
+       另一套设计系统里搬来的东西。 */
+    val pal = LocalXyPal.current
+    val pillBg = pal.glass
+    // 未选中：次级文字色（跟 App 的 HeadPill / TagChip 一致）
+    val pillIdle = pal.dim
     // 未读数字：主题的 error 色（浅色主题是 #B3261E，压在浅色胶囊上对比度足够）
     val badgeIdle = cs.error
 
@@ -213,8 +221,8 @@ fun YuewenTabBar(
         }
     }
 
-    // 计算一次即可，drawBehind 每帧会用
-    val pillColor = cs.primary
+    // 计算一次即可，drawBehind 每帧会用（渐变 —— 站点 --grad：蓝 → 紫 → 青）
+    val pillBrush: Brush = pal.grad()
 
     Box(
         modifier = modifier
@@ -224,7 +232,9 @@ fun YuewenTabBar(
                     // 顶部：状态栏留白由外层承担（见 [atTop]），这里只留浮起空隙。
                     // 上下不对称（2 / 8dp）是为了让胶囊**偏向内容一侧**：
                     // 上方那一点点是它与状态栏文字的呼吸位，下方多一点才不像贴在标题上。
-                    Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 8.dp)
+                    /* 2.9.19：上沿从 2dp 放到 6dp —— 壹号栈顶栏和状态栏之间也留着这点缝，
+                       贴得太死会像「系统通知条」而不是 App 自己的控件。 */
+                    Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 10.dp)
                 } else {
                     // ⚠️ 不是 `navigationBarsPadding()`：键盘弹起时导航栏躲在键盘后面，
                     // 系统却仍报出它的高度 —— 直接用它会让底栏在键盘上方多浮一截。
@@ -243,11 +253,8 @@ fun YuewenTabBar(
                 // 投影只给浅色主题：深色主题下深色投影压在深色底上根本看不见，
                 // 白白多一次离屏渲染。`clip = false` 让投影画在边界之外，
                 // 真正的裁剪交给下面那层 `clip(CircleShape)`。
-                .shadow(
-                    elevation = if (isDark) 0.dp else 10.dp,
-                    shape = CircleShape,
-                    clip = false
-                )
+                /* 2.9.19：投影撤掉 —— App 全站不用阴影，卡片和控件都靠「玻璃底 + 留白」分组。
+                   原来浅色下这 10dp 投影是整页最深的一处阴影，反而成了最不像 App 的地方。 */
                 // ⚠️ `clip` 必须在 `background` / `drawBehind` **之前**（修饰符从左往右包）：
                 // 高亮块画的是矩形，全靠这一层把它裁成胶囊两端的圆弧 ——
                 // 否则第一个和最后一个 Tab 的高亮块会顶出方角，压在圆角上很难看。
@@ -260,9 +267,19 @@ fun YuewenTabBar(
                     val slot = size.width / n
                     // 高亮块 = 整个槽位宽 × 胶囊通高（参考图实测：高亮块与胶囊等高，无内边距），
                     // 两端就是 Row 的左右边界
+                    //
+                    // ⚠️ 渐变的起止点必须按**当前槽位**算（而不是铺满整条 Row）：
+                    // brush 的坐标是整块画布的，铺满整条时每个槽位只能截到渐变的一小段 ——
+                    // 4 个页签里选中哪个都是同一片蓝，看不出这是「蓝→紫→青」。
+                    val left = slot * pill.value
+                    val slotBrush = Brush.linearGradient(
+                        listOf(pal.a1, pal.a2, pal.a3),
+                        start = Offset(left, 0f),
+                        end = Offset(left + slot, 0f)
+                    )
                     drawRoundRect(
-                        color = pillColor,
-                        topLeft = Offset(slot * pill.value, 0f),
+                        brush = slotBrush,
+                        topLeft = Offset(left, 0f),
                         size = Size(slot, size.height),
                         cornerRadius = CornerRadius(size.height / 2f)
                     )
@@ -320,11 +337,13 @@ private fun BarItem(
     // 这样每帧失效的只有这一个格子，外层不会被一起拖下去重组。
     // 1 = 高亮块正落在这一项上，0 = 离得最远（相邻项之间的中间位置）
     val fraction = (1f - abs(pillPosition() - index)).coerceIn(0f, 1f)
-    val tint = lerp(idleTint, cs.onPrimary, fraction)
+    /* 压在高亮块上的是**渐变底**，站点那条铁律：渐变上不许压白字（#4fe3d0 上白字只有 1.59:1），
+       一律用 XY_INK 近黑色。 */
+    val tint = lerp(idleTint, XY_INK, fraction)
     // 未读数字的颜色跟高亮块一起插值：未选中时用 `error` 色（醒目），
     // 选中时变成 onPrimary（压在主色胶囊上）。不再需要单独的「徽标文字色」，
     // 因为数字现在是普通文字、直接坐在底栏底色上，不是坐在徽标圆点上。
-    val badgeColor = lerp(badgeIdle, cs.onPrimary, fraction)
+    val badgeColor = lerp(badgeIdle, XY_INK, fraction)
 
     // 常驻一个 InteractionSource：没有 indication 时它不会被消费，但传 null 会走默认 ripple
     val interaction = remember { MutableInteractionSource() }

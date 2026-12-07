@@ -70,8 +70,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import xyz.yihaozhan.app.ui.LocalXyPal
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import xyz.yihaozhan.app.YiApp
@@ -134,13 +138,22 @@ fun SourcesScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(cs.background)) {
+    /* 2.9.19：不铺底色 —— 让壹号栈那层极光透出来（跟首页 / 其它页同一块背景） */
+    val pal = LocalXyPal.current
+    Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp, top = 14.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("阅源", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, color = cs.onBackground)
+                Text(
+                    "阅源",
+                    fontSize = 30.sp,
+                    lineHeight = 51.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = (-0.02).em,
+                    color = pal.text
+                )
                 Text(
                     "${sources.size} 个订阅源 · 从推荐里挑，或粘贴任意 RSS 地址",
                     style = MaterialTheme.typography.labelSmall,
@@ -170,14 +183,14 @@ fun SourcesScreen(
         // 操作结果提示（订阅了几个源、拉到几篇）
         if (notice.isNotBlank()) {
             Surface(
-                color = cs.primaryContainer,
-                shape = MaterialTheme.shapes.small,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)
+                color = pal.glass2,
+                shape = RoundedCornerShape(pal.rMd.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
             ) {
                 Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Info, contentDescription = null, tint = cs.onPrimaryContainer, modifier = Modifier.size(15.dp))
+                    Icon(Icons.Filled.Info, contentDescription = null, tint = pal.inkA1, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text(notice, style = MaterialTheme.typography.labelMedium, color = cs.onPrimaryContainer)
+                    Text(notice, fontSize = 12.5.sp, color = pal.text)
                 }
             }
         }
@@ -263,6 +276,7 @@ private fun MySourcesPane(
     bottomInset: Dp = 0.dp
 ) {
     val cs = MaterialTheme.colorScheme
+    val pal = LocalXyPal.current
 
     // v2.8：顶部说明的展开状态。⚠️ 必须放在 LazyColumn **外面** ——
     // 那个「tools」item 会随着列表滚动被回收，状态放在 item 里的话，
@@ -407,36 +421,43 @@ private fun MySourcesPane(
                 // 就能和别的源放在同一个列表里读」是说服性文案，但标题已经把结论说完了
                 // （「把微博 / 知乎 / B站 也变成阅源」），留着只是重复占高度。
                 Spacer(Modifier.height(7.dp))
-                Surface(color = cs.primaryContainer, shape = MaterialTheme.shapes.small, modifier = Modifier.fillMaxWidth()) {
+                Surface(color = pal.glass2, shape = RoundedCornerShape(pal.rMd.dp), modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(MaterialTheme.shapes.small)
+                            .clip(RoundedCornerShape(pal.rMd.dp))
                             .clickable(onClick = onRssHub)
                             .padding(horizontal = 11.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Filled.Hub, contentDescription = null, tint = cs.onPrimaryContainer, modifier = Modifier.size(15.dp))
+                        Icon(Icons.Filled.Hub, contentDescription = null, tint = pal.inkA1, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(
                             "RSSHub：把微博 / 知乎 / B站 也变成阅源",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = cs.onPrimaryContainer,
+                            color = pal.text,
                             modifier = Modifier.weight(1f)
                         )
-                        Text("去添加", style = MaterialTheme.typography.labelSmall, color = cs.onPrimaryContainer)
+                        Text("去添加", fontSize = 11.sp, color = pal.inkA1)
                     }
                 }
             }
         }
         items(sources, key = { it.id }) { src ->
-            Column {
+            /* 2.9.19：一条一条的「裸行 + 分隔线」改成玻璃卡（rLg + pal.glass），
+               跟 App 的导航页 / 分享页列表同一个语法；卡片之间的留白代替分隔线。 */
+            Column(
+                Modifier
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(pal.rLg.dp))
+                    .background(pal.glass)
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { onEdit(src) }
-                        .padding(start = 18.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                        .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -519,7 +540,6 @@ private fun MySourcesPane(
                         )
                     }
                 }
-                HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.6f))
             }
         }
     }

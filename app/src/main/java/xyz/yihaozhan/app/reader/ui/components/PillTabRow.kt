@@ -28,6 +28,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -36,6 +37,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import xyz.yihaozhan.app.ui.LocalXyPal
+import xyz.yihaozhan.app.ui.XY_INK
 
 /**
  * 胶囊子页标签栏（v2.2）。
@@ -82,14 +85,15 @@ fun PillTabRow(
     // 深色判断：与底栏保持同一套规则（surface 亮度低于一半即深色）
     val isDark = cs.surface.luminance() < 0.5f
 
-    // v2.7：撤掉「液态玻璃」，退回一层朴素的实色胶囊。
-    // 上一版这里走 GlassSurface（半透明填充 + 顶部受光渐变），用户看完实机后
-    // 明确表示效果不好，整套设计语言作废 —— 连带 Glass / GlassSurface 两个文件一并删除。
+    /* 2.9.19：跟 App 顶栏 / 底栏同一套颜色 —— 底 pal.glass、高亮蓝紫青渐变、
+       选中字近黑（[XY_INK]）。以前底是 surfaceContainer、高亮是实心 cs.primary，
+       在阅闻里是一条独立的色带，和 App 里其它胶囊不是一家人。 */
+    val pal = LocalXyPal.current
+    val pillBrush: Brush = pal.grad()
     Surface(
         shape = CircleShape,
-        color = cs.surfaceContainer,
-        // 深色下不要投影：深底上的阴影本来就看不出来，只会让边缘发灰
-        shadowElevation = if (isDark) 0.dp else 3.dp,
+        color = pal.glass,
+        shadowElevation = 0.dp,
         modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
     ) {
         Row(
@@ -99,9 +103,17 @@ fun PillTabRow(
                 // 每个槽位宽度 = 总宽 / 项数，不需要额外的测量布局。
                 .drawBehind {
                     val slot = size.width / n
+                    /* 渐变按当前槽位铺（理由见 YuewenTabBar 同处注释）：
+                       铺满整条的话每个槽位只截到一小段，选中谁都是同一片纯蓝。 */
+                    val left = slot * progress
+                    val slotBrush = Brush.linearGradient(
+                        listOf(pal.a1, pal.a2, pal.a3),
+                        start = Offset(left, 0f),
+                        end = Offset(left + slot, 0f)
+                    )
                     drawRoundRect(
-                        color = cs.primary,
-                        topLeft = Offset(slot * progress, 0f),
+                        brush = slotBrush,
+                        topLeft = Offset(left, 0f),
                         size = Size(slot, size.height),
                         cornerRadius = CornerRadius(size.height / 2f)
                     )
@@ -144,9 +156,10 @@ private fun PillTabItem(
     modifier: Modifier = Modifier
 ) {
     val cs = MaterialTheme.colorScheme
-    val tint = lerp(cs.onSurfaceVariant, cs.onPrimary, fraction)
-    val badgeColor = lerp(cs.error, cs.onPrimary, fraction)
-    val badgeContent = lerp(cs.onError, cs.primary, fraction)
+    /* 压在高亮块上的是渐变底 → 文字一律近黑（站点铁律），字号也跟 App 的胶囊对齐 */
+    val tint = lerp(cs.onSurfaceVariant, XY_INK, fraction)
+    val badgeColor = lerp(cs.error, XY_INK, fraction)
+    val badgeContent = lerp(cs.onError, XY_INK, fraction)
 
     // 常驻一个 InteractionSource：没有 indication 时它不会被消费，
     // 但传 null 会走默认 ripple —— 那就白改了。

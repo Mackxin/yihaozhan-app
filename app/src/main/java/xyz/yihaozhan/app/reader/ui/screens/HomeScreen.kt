@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Checklist
@@ -84,6 +85,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import xyz.yihaozhan.app.ui.LocalXyPal
+import xyz.yihaozhan.app.ui.XY_INK
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -128,6 +133,11 @@ fun HomeScreen(
     onOpenSearch: () -> Unit = {},
     bottomInset: Dp = 0.dp
 ) {
+    /* 2.9.19：这套配色（玻璃档位 / 圆角 / 强调色）直接取壹号栈的 XyPal，
+       不再经 MaterialTheme.colorScheme 转一手 —— 站点那套的「玻璃」和「圆角」在
+       ColorScheme 里没有对应槽位，转过去就会退化成「表面色 + 默认圆角」，
+       看上去就像另一个 App 的界面。 */
+    val pal = LocalXyPal.current
     val vm: HomeViewModel = viewModel(factory = HomeViewModel.provide(app))
     val categories by vm.categories.collectAsStateWithLifecycle()
     // v2.0.2：必须在这里订阅一次 —— sources 是 WhileSubscribed 的 StateFlow，
@@ -303,15 +313,20 @@ fun HomeScreen(
                                 })
                             }
                     ) {
-                        // 标题：最后一个字用主色，做一个简单的双色字标（名字可自定义，所以按长度切）
-                        Row(verticalAlignment = Alignment.Bottom) {
-                            val head = appTitle.dropLast(1)
-                            val tail = appTitle.takeLast(1).ifEmpty { appTitle }
-                            if (head.isNotEmpty()) {
-                                Text(head, style = MaterialTheme.typography.headlineMedium, color = cs.onBackground)
-                            }
-                            Text(tail, style = MaterialTheme.typography.headlineMedium, color = cs.primary)
-                        }
+                        /* 2.9.19：标题规格对齐 App 页头 —— 30sp / ExtraBold / letterSpacing -0.02em、
+                           一个颜色。原来末尾那个字单独染主色（双色字标），那是阅读器自己的做法；
+                           App 里所有页头都是一整块单色大字，两边摆在一起会像两个 App。 */
+                        Text(
+                            appTitle,
+                            fontSize = 30.sp,
+                            lineHeight = 51.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.02).em,
+                            color = pal.text,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         if (showSubtitle) {
                             Spacer(Modifier.height(2.dp))
                             Text(
@@ -328,8 +343,9 @@ fun HomeScreen(
                                 } else {
                                     "下拉或点 ↻ 刷新"
                                 },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = cs.onSurfaceVariant,
+                                fontSize = 11.sp,
+                                letterSpacing = 0.02.em,
+                                color = pal.mute,
                                 // softWrap = false：宁可按不动也不许折行（用户明确说折行不好看）。
                                 // Ellipsis 只是给「字体被系统放大到极端」这类情况兜底，正常用不到。
                                 maxLines = 1,
@@ -480,7 +496,7 @@ fun HomeScreen(
                 } else {
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
                         // v2.6：顶部留白 = 状态栏 + 顶栏。内容因此会从顶栏和状态栏下面穿过去。
                         // v2.7.3：底部留白改由 [bottomInset] 承担 —— 底栏收成了**浮动胶囊**，
                         // 列表要一直画到屏幕最底边、从胶囊后面穿过去；但滚到最后一项时
@@ -581,8 +597,10 @@ fun HomeScreen(
                                             else actionTarget = article
                                         }
                                     }
+                                    /* 2.9.19：卡片之间的呼吸位加到 14dp（紧凑模式 8dp）。
+                                       玻璃卡和页底色只差一档，间距太小时一列看下来会连成一条。 */
                                     val itemPadding = remember(mode) {
-                                        Modifier.padding(bottom = if (mode == ArticleListMode.Compact) 6.dp else 11.dp)
+                                        Modifier.padding(bottom = if (mode == ArticleListMode.Compact) 8.dp else 14.dp)
                                     }
 
                                     ArticleCard(
@@ -751,29 +769,40 @@ private fun TopBarIcon(
     enabled: Boolean = true,
     loading: Boolean = false
 ) {
+    /* 2.9.19：从「裸图标」改成「玻璃方键」—— 36dp、圆角 12、pal.glassHi 底，
+       跟 App 顶栏那五颗（聊天室 / 足迹 / 刷新 / 稍后读 / 主题）同一套规格。
+       以前一排六个没有底的图标直接躺在标题右边，中间还要竖线分组，
+       在 App 里是独一份的语法，看着像另一个程序的工具栏。 */
+    val pal = LocalXyPal.current
     val interaction = remember { MutableInteractionSource() }
     Box(
-        modifier = Modifier
-            .size(TOP_ICON_SLOT)
-            .clip(CircleShape)
-            .clickable(
-                enabled = enabled,
-                interactionSource = interaction,
-                indication = null,
-                role = Role.Button,
-                onClick = onClick
-            ),
+        modifier = Modifier.padding(end = 5.dp),
         contentAlignment = Alignment.Center
     ) {
-        if (loading) {
-            CircularProgressIndicator(modifier = Modifier.size(17.dp), strokeWidth = 2.dp, color = tint)
-        } else {
-            Icon(
-                icon,
-                contentDescription = contentDescription,
-                tint = tint,
-                modifier = Modifier.size(TOP_ICON_SIZE)
-            )
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(pal.glassHi)
+                .clickable(
+                    enabled = enabled,
+                    interactionSource = interaction,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onClick
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            if (loading) {
+                CircularProgressIndicator(modifier = Modifier.size(17.dp), strokeWidth = 2.dp, color = tint)
+            } else {
+                Icon(
+                    icon,
+                    contentDescription = contentDescription,
+                    tint = if (enabled) tint else tint.copy(alpha = 0.38f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
     }
 }
@@ -898,13 +927,43 @@ private fun HomeChipRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         items.forEach { (label, value) ->
-            FilterChip(
-                selected = value == selected,
-                onClick = { onSelect(value) },
-                label = { Text(label) }
-            )
+            XyChip(label = label, active = value == selected) { onSelect(value) }
         }
     }
+}
+
+/**
+ * 筛选胶囊（2.9.19）。
+ *
+ * 和 App 其余地方的 [xyz.yihaozhan.app.ui.TagChip] / HeadPill 是同一套语法：
+ * 未选中 = 玻璃底 + 次级文字色，选中 = 蓝紫青渐变底 + 近黑字（[XY_INK]，站点铁律：
+ * 渐变上不许压白字）。胶囊全圆角、无描边。
+ *
+ * 以前用的是 M3 `FilterChip`：它带**描边**、容器透明，深色下是「一圈灰线圈起几个词」，
+ * 跟 App 里所有胶囊都长得不一样。
+ */
+@Composable
+private fun XyChip(label: String, active: Boolean, onClick: () -> Unit) {
+    val pal = LocalXyPal.current
+    Text(
+        label,
+        fontSize = 12.5.sp,
+        fontWeight = FontWeight.Medium,
+        color = if (active) XY_INK else pal.dim,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RoundedCornerShape(99.dp))
+            .then(
+                if (active) Modifier.background(pal.grad())
+                else Modifier.background(pal.glass)
+            )
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    )
 }
 
 /**
@@ -923,13 +982,7 @@ private fun HomeKeywordRow(
     onSelect: (String) -> Unit
 ) {
     if (keywords.isEmpty()) return
-    val cs = MaterialTheme.colorScheme
-    val chipColors = FilterChipDefaults.filterChipColors(
-        containerColor = cs.surfaceContainerHigh,
-        labelColor = cs.onSurfaceVariant,
-        selectedContainerColor = cs.tertiaryContainer,
-        selectedLabelColor = cs.onTertiaryContainer
-    )
+    val pal = LocalXyPal.current
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -947,8 +1000,8 @@ private fun HomeKeywordRow(
         // 长得一样」这个问题。锚点从「图形」换成「词」，就不再依赖任何相邻元素。
         Text(
             "关键词",
-            style = MaterialTheme.typography.labelSmall,
-            color = cs.onSurfaceVariant
+            fontSize = 11.sp,
+            color = pal.mute
         )
         Spacer(Modifier.width(8.dp))
         Row(
@@ -959,20 +1012,10 @@ private fun HomeKeywordRow(
             // 和阅源行同一个思路：没筛的时候不摆「全部」，一旦选中了才出现，
             // 充当「取消筛选」的入口。另外再点一次已选中的胶囊也能取消（见 selectKeyword）。
             if (selected.isNotBlank()) {
-                FilterChip(
-                    selected = false,
-                    onClick = { onSelect("") },
-                    label = { Text("全部关键词") },
-                    colors = chipColors
-                )
+                XyChip(label = "全部关键词", active = false) { onSelect("") }
             }
             keywords.forEach { kw ->
-                FilterChip(
-                    selected = kw.equals(selected, true),
-                    onClick = { onSelect(kw) },
-                    label = { Text(kw) },
-                    colors = chipColors
-                )
+                XyChip(label = kw, active = kw.equals(selected, true)) { onSelect(kw) }
             }
         }
     }
@@ -1022,15 +1065,16 @@ private fun DayHeader(
     ) {
         Text(
             label,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = cs.onSurface
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.01).em,
+            color = LocalXyPal.current.text
         )
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(7.dp))
         Text(
             "$count 篇",
-            style = MaterialTheme.typography.labelSmall,
-            color = cs.onSurfaceVariant
+            fontSize = 12.5.sp,
+            color = LocalXyPal.current.mute
         )
         Spacer(Modifier.weight(1f))
         Icon(
@@ -1056,12 +1100,9 @@ private fun DayHeader(
  */
 @Composable
 private fun TopBarGroupDivider() {
-    Box(
-        modifier = Modifier
-            .padding(horizontal = 3.dp)
-            .size(width = 1.dp, height = 16.dp)
-            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
-    )
+    /* 2.9.19：分组竖线撤掉了。键有了玻璃底之后，「组与组」靠多出来的 4dp 间距就能分开；
+       App 里没有任何一条竖线分隔（顶栏、底栏、页签都没有），这里再留一根就成了独一份的语法。 */
+    Box(modifier = Modifier.size(width = 4.dp, height = 1.dp))
 }
 
 private fun ArticleListMode.icon(): ImageVector = when (this) {

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.outlined.Bookmark
@@ -43,6 +44,8 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import xyz.yihaozhan.app.ui.LocalXyPal
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -201,9 +204,12 @@ private fun CompactCard(
     modifier: Modifier
 ) {
     val cs = MaterialTheme.colorScheme
-    val shape = MaterialTheme.shapes.small
-    // 未读的文章给一层极淡的主色底，扫列表时未读区块自然浮现出来
-    val bg = if (article.isRead) cs.surface else cs.primary.copy(alpha = 0.07f)
+    /* 2.9.19：形状/底色改用壹号栈那套（玻璃底 + 站点圆角），跟首页卡片一个语法。
+       未读用更亮一档的玻璃（glass2），已读用 glass —— 一眼扫过去未读区块自己会浮出来，
+       跟原来「淡主色底」的作用一样，但不再是「在 App 里刷了一层别的界面」。 */
+    val pal = LocalXyPal.current
+    val shape = RoundedCornerShape(pal.rSm.dp)
+    val bg = if (article.isRead) pal.glass else pal.glass2
 
     Surface(
         modifier = modifier.fillMaxWidth().clip(shape).combinedClickable(
@@ -251,7 +257,11 @@ private fun StandardCard(
     modifier: Modifier
 ) {
     val cs = MaterialTheme.colorScheme
-    val shape = MaterialTheme.shapes.medium
+    /* 2.9.19：卡片改成壹号栈的玻璃卡 —— 圆角 rLg(26)、pal.glass 底、不描边不投影。
+       以前 `color = cs.surface` 而 surface 就等于页面底色，卡片和底其实同色，
+       只靠 1dp 投影分界，深色下几乎看不出「这是一张卡」。 */
+    val pal = LocalXyPal.current
+    val shape = RoundedCornerShape(pal.rLg.dp)
 
     Surface(
         modifier = modifier.fillMaxWidth().clip(shape).combinedClickable(
@@ -260,12 +270,8 @@ private fun StandardCard(
             onClick = onClick
         ),
         shape = shape,
-        color = cs.surface,
-        // v2.7：去掉 1dp 描边（用户要求「首页每篇内容的卡片也不要边框」）。
-        // 卡片靠**白底 + 1dp 投影**和页面底色（background）区分 ——
-        // 少了描边之后 1dp 的投影还够用；如果哪天觉得糊在一起，先调 shadowElevation，
-        // 别再往回加描边。
-        shadowElevation = 1.dp
+        color = pal.glass,
+        shadowElevation = 0.dp
     ) {
         // v2.0.3 卡片里三处位置固定下来：
         //   左 —— 标题在上，**源名 · 时间落在卡片左下角**；
@@ -330,7 +336,9 @@ private fun MagazineCard(
     modifier: Modifier
 ) {
     val cs = MaterialTheme.colorScheme
-    val shape = MaterialTheme.shapes.large
+    /* 2.9.19：杂志卡同样回到玻璃卡（大图那版圆角用 rLg，跟卡片一致） */
+    val pal = LocalXyPal.current
+    val shape = RoundedCornerShape(pal.rLg.dp)
     val hasImage = !article.imageUrl.isNullOrBlank()
 
     Surface(
@@ -340,9 +348,8 @@ private fun MagazineCard(
             onClick = onClick
         ),
         shape = shape,
-        color = cs.surface,
-        // v2.7：去掉 1dp 描边（同上，用户要求「首页每篇内容的卡片也不要边框」）
-        shadowElevation = 2.dp
+        color = pal.glass,
+        shadowElevation = 0.dp
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             if (hasImage) {
