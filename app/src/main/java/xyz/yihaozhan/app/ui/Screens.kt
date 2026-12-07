@@ -1,6 +1,10 @@
 package xyz.yihaozhan.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.BorderStroke
@@ -68,7 +72,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import kotlinx.coroutines.launch
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -416,7 +422,12 @@ fun PostDetailScreen(
        底部做成两张小卡，左右滑动换篇由外层 pager 负责，这里只管按钮 */
     older: Post? = null,
     newer: Post? = null,
-    onJump: (Post) -> Unit = {}
+    onJump: (Post) -> Unit = {},
+    /* 2.9.19：右下角那颗「回顶 / 目录」跟聊天浮窗抢同一个角（两者右边缘都贴 14dp）。
+       chatOn = 聊天浮窗开着；chatMin = 它收成了 50dp 胶囊。两个都由外层传，
+       这一页只管「让位」，不碰聊天的状态。 */
+    chatOn: Boolean = false,
+    chatMin: Boolean = false
 ) {
     val ctx = LocalContext.current
     val pal = LocalXyPal.current
@@ -653,14 +664,35 @@ fun PostDetailScreen(
 
         /* 右下角浮动胶囊：回顶（滚下去才出现）+ 目录（有标题才出现）。
            2.7.6 把原来两颗独立圆球合成一条胶囊 —— 一格一件、中间一条 hairline，
-           只剩一件时自动收成单圆。两颗球叠在一起太闹，一条更安静。 */
+           只剩一件时自动收成单圆。两颗球叠在一起太闹，一条更安静。
+
+           2.9.19：聊天浮窗也钉在右下角。它展开着的时候这一整角都被窗子占着，
+           收成胶囊时是 50dp 高、底边离屏 16dp —— 跟这条（底边 22dp）正好叠上，
+           尤其聊天那层 z 更高，回顶键会被整个盖住、点不到。所以：
+             · 展开（chatOn && !chatMin）→ 这条淡出（连同读屏一起静音）；
+             · 收成胶囊（chatOn && chatMin）→ 往上让一层，像网页端那样上下排。 */
         val canTop = scrolled
         val canToc = toc.isNotEmpty()
         if (canTop || canToc) {
+            val overChat = chatOn && !chatMin
+            val lift by animateDpAsState(
+                if (chatOn && chatMin) 60.dp else 0.dp,
+                tween(300, easing = FastOutSlowInEasing), label = "floatLift"
+            )
+            val ghost by animateFloatAsState(
+                if (overChat) 0f else 1f,
+                tween(160), label = "floatGhost"
+            )
             Row(
                 Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 14.dp, bottom = 22.dp)
+                    .padding(end = 14.dp, bottom = 22.dp + lift)
+                    /* alpha 归零时也别让读屏念它、别让手指点到透明区 */
+                    .graphicsLayer { alpha = ghost }
+                    .then(
+                        if (overChat) Modifier.clearAndSetSemantics {}
+                        else Modifier
+                    )
                     .clip(RoundedCornerShape(99.dp))
                     .background(pal.glass)
                     /* 一道发丝描边：深色底下玻璃色跟背景只差一点点，没这条边整个胶囊会糊在背景里 */
@@ -670,7 +702,7 @@ fun PostDetailScreen(
             ) {
                 if (canTop) {
                     FloatSlot(Icons.Rounded.KeyboardArrowUp, "回到顶部") {
-                        scope.launch { listState.animateScrollToItem(0) }
+                        if (!overChat) scope.launch { listState.animateScrollToItem(0) }
                     }
                 }
                 if (canTop && canToc) {
@@ -682,7 +714,9 @@ fun PostDetailScreen(
                     )
                 }
                 if (canToc) {
-                    FloatSlot(Icons.AutoMirrored.Rounded.Toc, "文章目录") { showToc = true }
+                    FloatSlot(Icons.AutoMirrored.Rounded.Toc, "文章目录") {
+                        if (!overChat) showToc = true
+                    }
                 }
             }
         }

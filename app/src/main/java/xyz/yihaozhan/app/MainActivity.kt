@@ -1017,7 +1017,8 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                                     PostDetailScreen(
                                         openPost!!, { openPost = null }, open, prefs.fontScale,
                                         prefs.lineHeightFactor / 1.95f, prefs.readFont == "serif",
-                                        local = local, rememberPos = prefs.rememberPos
+                                        local = local, rememberPos = prefs.rememberPos,
+                                        chatOn = chatOpen, chatMin = chatMin
                                     )
                                 }
                             } else {
@@ -1051,7 +1052,9 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                                             onJump = { t ->
                                                 val j = reader.indexOfFirst { it.id == t.id }
                                                 if (j >= 0) scope.launch { postPager.animateScrollToPage(j) }
-                                            }
+                                            },
+                                            chatOn = chatOpen,
+                                            chatMin = chatMin
                                         )
                                     }
                                 }
