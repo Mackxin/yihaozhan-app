@@ -1134,6 +1134,10 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                                    现在协议照旧（公共 MQTT、同一个 topic），只是界面原生画，
                                    跟网页端的人能互相看见。 */
                                 onChat = { toggleChat() },
+                                /* 2.9.18：足迹（顶栏第二颗，聊天室右边）—— 网页端同一位置。
+                                   这页 2.6 起就是内置整屏页，入口一直只藏在链接行那条胶囊里；
+                                   链接行现在按宽度只显示图标或文字，它更该有自己的键。 */
+                                onFoot = { footOpen = true },
                                 onTheme = { prefs.updateTheme(if (dark) "light" else "dark") },
                                 onOpenSearch = { searchOpen = true },
                                 filter = filter,

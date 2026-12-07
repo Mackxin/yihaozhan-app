@@ -15,6 +15,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -42,11 +43,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -83,6 +93,9 @@ fun TopBar(
     onTheme: () -> Unit,
     /* 2.9.14：聊天室入口，跟网页端同一位置（站名之后的第一颗 38dp 键） */
     onChat: () -> Unit = {},
+    /* 2.9.18：足迹入口 —— 紧挨聊天室右边，跟网页端 #footBtn 同一位置
+       （小宝 2026-12-07：「足迹的入口放在聊天室的旁边」）。 */
+    onFoot: () -> Unit = {},
     onOpenSearch: () -> Unit,
     filter: TopFilter? = null,
     /* 2.9.5：下拉刷新改成搜索框右侧一颗**显式按钮**（小宝 2026-11-28：
@@ -120,11 +133,12 @@ fun TopBar(
                    2.6.4 起它**在哪个页签上都只是「到底 / 回顶」**，不再兼任「回首页」
                    （小宝：「不再返回首页，只要点击就是滑动到页面底部和返回顶部」）。
                    具体滚哪一条列表由 MainActivity 按当前页传进来。
-                   最宽 150dp，站名再长也不许把右边那排键挤没 */
+                   2.9.18 起收到 112dp：这一行现在有五颗键（足迹也上来了）=222dp，
+                   390dp 的机器扣掉两层边距只剩 338dp，品牌再宽就把键挤出去 */
                 if (top.brand) {
                 Row(
                     Modifier
-                        .widthIn(max = 150.dp)
+                        .widthIn(max = 112.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
@@ -158,6 +172,10 @@ fun TopBar(
                 /* 2.9.14：聊天室（最左那颗）—— 网页端顶栏同一位置，点开是站点 #/chat。 */
                 TopAction(icon = Icons.Rounded.ChatBubbleOutline) { onChat() }
                 Spacer(Modifier.width(8.dp))
+                /* 2.9.18：足迹（#/insight）—— 聊天室右边，跟网页端那一排同一个顺序。
+                   它以前只是链接行里第 5 条胶囊（👣 足迹），五条一均分只剩省略号。 */
+                FootAction { onFoot() }
+                Spacer(Modifier.width(8.dp))
                 RefreshAction(refreshing, onRefresh)
                 if (top.saved) {
                     Spacer(Modifier.width(8.dp))
@@ -185,20 +203,10 @@ fun TopBar(
             }
             }
             /* 自定义链接行（2.9.5）：搜索框下面单独一行，一行最多 5 个、不横滑。
-               均分宽度，不足 5 个时用空白顶住 —— 只剩一条时也不会被拉成一整条长条。 */
+               2.9.18：每一格先量一遍「图标 + 名字」要多宽，再决定摆什么 —— 见 [TopLinkRow]。 */
             if (top.links && links.isNotEmpty()) {
                 Spacer(Modifier.height(10.dp))
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    /* 只按**实际条数**均分（最多 5 个）。以前补空格子凑够 5 份，
-                       结果只配了 3 条时每个只有 1/5 宽，「灵感随记」被截成「灵…」。
-                       fill = false：内容比分配宽度短时按内容宽，一条时不会拉满整行。 */
-                    links.take(MAX_TOP_LINKS).forEach { l ->
-                        TopLinkChip(l, Modifier.weight(1f, fill = false)) { onLink(l) }
-                    }
-                }
+                TopLinkRow(links.take(MAX_TOP_LINKS), onLink)
             }
         }
     }
@@ -264,13 +272,73 @@ private fun RefreshAction(refreshing: Boolean, onClick: () -> Unit) {
 }
 
 /**
- * 搜索框下面那一行里的自定义链接（2.9.5）。
+ * 自定义链接行的排版（2.9.5 出生，2.9.18 改了摆法）。
  *
- * 一条一个 34dp 小胶囊：图标 + 名字。宽度由外层 weight 均分（一行最多 5 个），
- * 名字长了就省略号 —— 以前是「图标只有 emoji、名字全靠悬停」，手机上根本看不出是哪个。
+ * 以前每条硬塞「emoji + 名字」再均分宽度：站点默认 5 条，390dp 的机器上每条只剩 61dp，
+ * 名字全被削成「…」——一排五颗 emoji 加五个省略号，等于什么都没说
+ * （小宝 2026-12-07：「要么就显示图标，要么就显示文字，要是位置够就图标和文字一起，
+ *  要求不能换行」）。
+ *
+ * 现在先按行宽量一遍：每格分到多少、这条的「图标 + 名字」实际要多宽，
+ * 够就一起摆，只够名字就只留文字，都不够就只留图标。**任何情况都不出省略号、都不换行。**
+ *
+ * 量宽度用 [rememberTextMeasurer]（Compose 的文本测量），比按字数估算准 ——
+ * emoji 在系统字体里比汉字宽，四个汉字和四个 emoji 不是一回事。
  */
 @Composable
-private fun TopLinkChip(link: SiteLink, modifier: Modifier, onClick: () -> Unit) {
+private fun TopLinkRow(links: List<SiteLink>, onLink: (SiteLink) -> Unit) {
+    if (links.isEmpty()) return
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val nameStyle = remember { TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium) }
+    val icoStyle = remember { TextStyle(fontSize = 13.sp) }
+    /* 每格的左右内边距 / 图标与文字之间的间距，跟 [TopLinkChip] 里那两处必须一致 */
+    val padH = 7.dp
+    val gapIn = 5.dp
+    val gap = 8.dp
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val n = links.size
+        val per = (maxWidth - gap * (n - 1)) / n
+        /* 留 2dp 余量：测量取整、字体 hinting 都可能让实际宽一点点，量到刚好就会蹭边 */
+        val fit = per - 2.dp
+        /* 形态按**整行**统一挑，不逐条各挑各的 ——
+           否则会出现「三条只有文字、第四条带个 emoji」，一排里混着两种样子，
+           看着比统一少显示一个图标更乱。取最宽的那条当标准：它塞得下，别条也塞得下。 */
+        var widestName = 0.dp
+        var widestIco = 0.dp
+        links.forEach { l ->
+            val nameW = with(density) { measurer.measure(l.name, nameStyle, maxLines = 1).size.width.toDp() }
+            val icoW = with(density) {
+                measurer.measure(l.icon.ifBlank { l.name.take(1) }, icoStyle, maxLines = 1).size.width.toDp()
+            }
+            if (nameW > widestName) widestName = nameW
+            if (icoW > widestIco) widestIco = icoW
+        }
+        val mode = when {
+            padH * 2 + widestIco + gapIn + widestName <= fit -> ChipMode.Both
+            padH * 2 + widestName <= fit -> ChipMode.Text
+            else -> ChipMode.Icon
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+            links.forEach { l ->
+                /* 3 条及以上才均分撑满（一排看着齐）；1~2 条按内容宽，别拉成两条长条 */
+                TopLinkChip(l, mode, Modifier.weight(1f, fill = n >= 3)) { onLink(l) }
+            }
+        }
+    }
+}
+
+/** 链接格子的三种摆法，由 [TopLinkRow] 按可用宽度定 */
+private enum class ChipMode { Both, Text, Icon }
+
+/**
+ * 搜索框下面那一行里的自定义链接格子（2.9.5）。
+ *
+ * 一条一个 34dp 小胶囊；里面摆什么由 [mode] 决定 —— 图标 + 名字 / 只有名字 / 只有图标。
+ * 不用省略号：排不下就早一步退成下一档，而不是把名字削成「灵…」。
+ */
+@Composable
+private fun TopLinkChip(link: SiteLink, mode: ChipMode, modifier: Modifier, onClick: () -> Unit) {
     val pal = LocalXyPal.current
     val ico = link.icon.ifBlank { link.name.take(1) }
     Row(
@@ -282,19 +350,61 @@ private fun TopLinkChip(link: SiteLink, modifier: Modifier, onClick: () -> Unit)
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
             ) { onClick() }
-            .padding(horizontal = 8.dp),
+            .padding(horizontal = if (mode == ChipMode.Icon) 0.dp else 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {
-        Text(ico, fontSize = 13.sp)
-        Spacer(Modifier.width(5.dp))
-        Text(
-            link.name,
-            fontSize = 12.sp,
-            color = pal.dim,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        if (mode != ChipMode.Text) {
+            Text(ico, fontSize = 13.sp, maxLines = 1, softWrap = false)
+        }
+        if (mode == ChipMode.Both) Spacer(Modifier.width(5.dp))
+        if (mode != ChipMode.Icon) {
+            Text(
+                link.name,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = pal.dim,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Clip
+            )
+        }
+    }
+}
+
+/* 足迹图标（跟网页端 #footBtn 同一份路径）：一只脚掌 + 三个脚趾。
+   没走 Material 图标 —— Material 里没有脚印，最接近的 DirectionsWalk 是个人在走，
+   跟「我走过的记录」不是一回事。曲线来自 24 网格的 SVG，按 18dp / 24 缩放画。 */
+private const val FOOT_SOLE =
+    "M12 20.6c-2.6 0-4.2-1.4-4.2-3.5 0-1.4.6-2.2.6-3.5 0-1.3-.9-2-.9-3.6 " +
+    "0-2.1 1.8-3.7 4.5-3.7s4.5 1.6 4.5 3.7c0 1.6-.9 2.3-.9 3.6 0 1.3.6 2.1.6 3.5 0 2.1-1.6 3.5-4.2 3.5z"
+private val FOOT_TOES = listOf(Triple(8.6f, 4.6f, 1.05f), Triple(12f, 3.8f, 1.05f), Triple(15.4f, 4.6f, 1.05f))
+
+/** 顶栏那颗足迹键：38dp 方键、跟 [TopAction] 同规格，图标是自绘的线稿 */
+@Composable
+private fun FootAction(onClick: () -> Unit) {
+    val pal = LocalXyPal.current
+    val sole = remember { PathParser().parsePathString(FOOT_SOLE).toPath() }
+    Box(
+        Modifier
+            .size(38.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(pal.glassHi)
+            /* 自绘的图形没有文字，读屏（TalkBack）需要一句名字 */
+            .semantics { contentDescription = "我的足迹" }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(Modifier.size(18.dp)) {
+            val k = size.width / 24f
+            scale(k, k, pivot = Offset.Zero) {
+                drawPath(sole, color = pal.dim, style = Stroke(width = 1.9f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                FOOT_TOES.forEach { (cx, cy, r) -> drawCircle(color = pal.dim, radius = r, center = Offset(cx, cy)) }
+            }
+        }
     }
 }
 
