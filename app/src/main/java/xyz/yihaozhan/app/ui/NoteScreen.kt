@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Visibility
@@ -52,10 +54,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -587,11 +597,23 @@ private fun NoteEditor(notes: Notes, noteId: String, onClose: () -> Unit) {
         start.content.isBlank() && start.tags.isEmpty() && !start.customTitle
     }
 
-    var body by remember(noteId) { mutableStateOf(start.content) }
+    /* 2.9.20：正文改用 TextFieldValue —— 快捷按钮得知道光标在哪、有没有选区；
+       只存 String 的话插进去的标记只能跑到末尾。 */
+    var tf by remember(noteId) {
+        mutableStateOf(
+            TextFieldValue(
+                text = start.content,
+                selection = TextRange(start.content.length)
+            )
+        )
+    }
+    val body = tf.text
     /* 标题留空 = 跟着正文第一行走（跟网页版、跟 [Notes.save] 一个口径） */
     var titleDraft by remember(noteId) { mutableStateOf(if (start.customTitle) start.title else "") }
     var tags by remember(noteId) { mutableStateOf(start.tags) }
-    var preview by remember(noteId) { mutableStateOf(start.content.isNotBlank()) }
+    /* 打开就是编辑态（小宝 2026-12-09：「随手记的文章支持再次编辑」）。
+       以前已有笔记先落到「预览排版」，要再点右上角那只眼睛才能改，看着像不能改。 */
+    var preview by remember(noteId) { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var askDel by remember { mutableStateOf(false) }
     var tagAsk by remember { mutableStateOf(false) }
@@ -605,14 +627,57 @@ private fun NoteEditor(notes: Notes, noteId: String, onClose: () -> Unit) {
 
     /** 退出前把没落盘的东西冲掉 */
     fun flush() {
-        notes.save(noteId, body, tags)
+        notes.save(noteId, tf.text, tags)
         val t = titleDraft.trim()
         if (t.isBlank()) {
             if (notes.byId(noteId)?.customTitle == true) notes.rename(noteId, "")
         } else {
             notes.rename(noteId, t)
         }
-        if (fresh && body.isBlank() && tags.isEmpty() && t.isBlank()) notes.dropIfEmpty(noteId)
+        if (fresh && tf.text.isBlank() && tags.isEmpty() && t.isBlank()) notes.dropIfEmpty(noteId)
+    }
+
+    /* ---------------------- Markdown 快捷操作（2.9.20） ---------------------- */
+
+    /** 光标处插一段，光标落到插入内容后面 */
+    fun insertRaw(text: String) {
+        val s = minOf(tf.selection.start, tf.selection.end).coerceIn(0, tf.text.length)
+        val e = maxOf(tf.selection.start, tf.selection.end).coerceIn(0, tf.text.length)
+        val next = tf.text.replaceRange(s, e, text)
+        tf = TextFieldValue(next, TextRange(s + text.length))
+    }
+
+    /**
+     * 用一对标记把选中的字包起来（加粗、代码）。
+     * 没选区就塞一个示例字并**选中它** —— 直接打字就替换掉，不用先删示例。
+     */
+    fun wrapSel(mark: String, sample: String) {
+        val s = minOf(tf.selection.start, tf.selection.end).coerceIn(0, tf.text.length)
+        val e = maxOf(tf.selection.start, tf.selection.end).coerceIn(0, tf.text.length)
+        val picked = tf.text.substring(s, e)
+        val inner = picked.ifBlank { sample }
+        val next = tf.text.replaceRange(s, e, mark + inner + mark)
+        val sel = if (picked.isBlank()) {
+            TextRange(s + mark.length, s + mark.length + inner.length)
+        } else {
+            TextRange(s + mark.length + inner.length + mark.length)
+        }
+        tf = TextFieldValue(next, sel)
+    }
+
+    /** 行首加标记（标题 / 列表 / 待办 / 引用）。行首已经有这个标记就再按一下取消 */
+    fun toggleLine(mark: String) {
+        val cur = tf.selection.start.coerceIn(0, tf.text.length)
+        val nl = tf.text.lastIndexOf('\n', (cur - 1).coerceAtLeast(0))
+        val lineStart = if (nl < 0) 0 else nl + 1
+        val has = tf.text.startsWith(mark, lineStart)
+        val next = if (has) {
+            tf.text.removeRange(lineStart, lineStart + mark.length)
+        } else {
+            tf.text.substring(0, lineStart) + mark + tf.text.substring(lineStart)
+        }
+        val at = if (has) (cur - mark.length).coerceAtLeast(lineStart) else cur + mark.length
+        tf = TextFieldValue(next, TextRange(at))
     }
 
     /* 返回键：先关编辑器（存盘），不是直接退整个页面 */
@@ -640,11 +705,13 @@ private fun NoteEditor(notes: Notes, noteId: String, onClose: () -> Unit) {
                 keyboard?.hide()
                 preview = !preview
             }) {
-                Icon(
-                    Icons.Rounded.Visibility,
-                    if (preview) "继续写" else "预览",
-                    tint = if (preview) pal.inkA1 else pal.mute
-                )
+                /* 预览态显示「编辑」（铅笔），编辑态显示「预览」（眼睛）：
+                   以前两边都是一只眼睛，肉眼分不清现在是哪一态 */
+                if (preview) {
+                    Icon(Icons.Rounded.Edit, "编辑", tint = pal.inkA1)
+                } else {
+                    Icon(Icons.Rounded.Visibility, "预览排版", tint = pal.mute)
+                }
             }
             IconButton(onClick = { menu = true }) {
                 Icon(Icons.Rounded.MoreVert, "更多", tint = pal.mute)
@@ -672,17 +739,24 @@ private fun NoteEditor(notes: Notes, noteId: String, onClose: () -> Unit) {
                 )
                 Spacer(Modifier.height(16.dp))
                 if (body.isBlank()) {
-                    EmptyState("🪶", "还是空的", "点右上角那只眼睛回去写。")
+                    EmptyState("🪶", "还是空的", "点右上角铅笔就能开写。")
                 } else {
                     CardBox {
                         MarkdownView(body)
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    /* 从这里也能直接回去改 —— 不用再找右上角那颗图标 */
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TinyBtn("✏ 继续写", strong = true) { preview = false }
                     }
                 }
             }
         } else {
             Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding()
-                    .padding(horizontal = 20.dp).padding(top = 6.dp, bottom = 28.dp)
+                /* weight(1f) 而不是 fillMaxSize：底下要留一条固定的快捷操作条，
+                   imePadding 挂在那条上，键盘弹起来时它跟着上浮 */
+                Modifier.weight(1f).verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp).padding(top = 6.dp, bottom = 16.dp)
             ) {
                 /* 标题：留空就自动跟着正文第一行走 */
                 Box(
@@ -751,8 +825,8 @@ private fun NoteEditor(notes: Notes, noteId: String, onClose: () -> Unit) {
                         .padding(horizontal = 14.dp, vertical = 12.dp)
                 ) {
                     BasicTextField(
-                        value = body,
-                        onValueChange = { body = it },
+                        value = tf,
+                        onValueChange = { tf = it },
                         textStyle = TextStyle(
                             fontSize = 15.sp,
                             lineHeight = 26.sp,
@@ -790,6 +864,16 @@ private fun NoteEditor(notes: Notes, noteId: String, onClose: () -> Unit) {
                     TinyBtn("分享") { if (body.isNotBlank()) shareText(ctx, body) }
                 }
             }
+        }
+
+        /* 快捷操作条：钉在正文下面，键盘弹起来跟着上浮（imePadding 挂这里） */
+        if (!preview) {
+            MdBar(
+                modifier = Modifier.fillMaxWidth().imePadding(),
+                onLine = { mark -> toggleLine(mark) },
+                onWrap = { mark, sample -> wrapSel(mark, sample) },
+                onInsert = { text -> insertRaw(text) }
+            )
         }
     }
 
@@ -945,5 +1029,82 @@ private fun MiniTag(text: String) {
             .padding(horizontal = 8.dp, vertical = 3.dp)
     ) {
         Text(text, fontSize = 10.5.sp, color = pal.dim, maxLines = 1)
+    }
+}
+
+/* ------------------------------ Markdown 快捷条 ------------------------------ */
+
+/**
+ * 编辑器底部那排快捷按钮（2.9.20，小宝：「就是 md 语法的一些快捷操作按钮，
+ * 比如点击大标题，就自动出 h1 的这种」）。
+ *
+ * 三类动作分开走：
+ *  - [onLine]  行首标记（# / ## / - / - [ ] / >）：插在**当前这一行的行首**，行首已有就取消；
+ *  - [onWrap]  成对标记（** 粗体 / ` 代码）：有选区就包起来，没选区塞示例字并选中；
+ *  - [onInsert] 整段插入（分隔线 / 今天日期）。
+ */
+@Composable
+private fun MdBar(
+    modifier: Modifier = Modifier,
+    onLine: (String) -> Unit,
+    onWrap: (String, String) -> Unit,
+    onInsert: (String) -> Unit
+) {
+    val pal = LocalXyPal.current
+    Box(
+        modifier
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(pal.glass)
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            MdChip("H1", "大标题") { onLine("# ") }
+            MdChip("H2", "二级标题") { onLine("## ") }
+            MdChip("B", "加粗") { onWrap("**", "粗体") }
+            MdChip("`", "行内代码") { onWrap("`", "代码") }
+            MdChip("•", "无序列表") { onLine("- ") }
+            MdChip("☑", "待办") { onLine("- [ ] ") }
+            MdChip("❝", "引用") { onLine("> ") }
+            MdChip("—", "分隔线") { onInsert("\n---\n") }
+            /* 日期不写死：手机换时区它也跟着走 */
+            val today = remember {
+                SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(Date())
+            }
+            MdChip("📅", "插入今天日期") { onInsert(today + " ") }
+        }
+    }
+}
+
+@Composable
+private fun MdChip(label: String, desc: String, onClick: () -> Unit) {
+    val pal = LocalXyPal.current
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(pal.glassHi)
+            /* 用 pointerInput 而不是 clickable：clickable 会让这颗按钮抢焦点，
+               一点下去输入法就收起、光标也丢了 —— 快捷条按一下键盘就没了没法用 */
+            .pointerInput(Unit) { detectTapGestures { onClick() } }
+            .semantics {
+                contentDescription = desc
+                role = Role.Button
+                onClick { onClick(); true }
+            }
+            .padding(horizontal = 11.dp, vertical = 6.dp)
+    ) {
+        Text(
+            label,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = pal.dim,
+            maxLines = 1
+        )
     }
 }

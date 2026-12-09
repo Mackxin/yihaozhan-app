@@ -16,8 +16,8 @@ android {
         applicationId = "xyz.yihaozhan.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 60
-        versionName = "2.9.19"
+        versionCode = 61
+        versionName = "2.9.20"
     }
 
     buildTypes {
