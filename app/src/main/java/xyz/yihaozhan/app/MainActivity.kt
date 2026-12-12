@@ -108,6 +108,7 @@ import xyz.yihaozhan.app.ui.PickItem
 import xyz.yihaozhan.app.ui.PickerSheet
 import xyz.yihaozhan.app.ui.PostDetailScreen
 import xyz.yihaozhan.app.ui.PregnancyScreen
+import xyz.yihaozhan.app.ui.SmokeScreen
 import xyz.yihaozhan.app.ui.PullRefresh
 import xyz.yihaozhan.app.ui.SearchOverlay
 import xyz.yihaozhan.app.ui.TopBar
@@ -279,6 +280,14 @@ private fun isShareUrl(u: String): Boolean {
 private fun isPregnantUrl(u: String): Boolean = u.contains("yuchanqi.html")
 
 /**
+ * 导航「万物归一」里那条「赛博抽烟」（`assets/tools/smoke.html`）。
+ *
+ * 2.9.21 起 App 有原生版（[SmokeScreen]），不再拿 WebView 打开 —— 那个页面是
+ * 一块全屏 canvas，套在 WebView 里既拿不到手势也没法跟着 App 的主题变量走。
+ */
+private fun isSmokeUrl(u: String): Boolean = u.contains("smoke.html")
+
+/**
  * 导航「万物归一」里那条「电池跑单」（`assets/tools/dianchipaodan.html`）。
  *
  * 这一条**不在 App 里重写**，认出来就一跳。
@@ -433,6 +442,8 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
     var todoOpen by rememberSaveable { mutableStateOf(false) }
     /* 孕期全程管理（2.9.6）：以前是 WebView 打开站点那个单页工具，现在原生了 */
     var pregOpen by rememberSaveable { mutableStateOf(false) }
+    /* 赛博抽烟（2.9.21）：站点那个工具页的 Compose 原生版 */
+    var smokeOpen by rememberSaveable { mutableStateOf(false) }
 
     /* 2.9.15：聊天室不再是「跳到网页」，改成内置浮窗 ——
        点顶栏那颗气泡，右下角浮出来，翻页也不消失（连接不断）。
@@ -591,6 +602,8 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                 aboutOpen = true
             } else if (isPregnantUrl(u)) {
                 pregOpen = true
+            } else if (isSmokeUrl(u)) {
+                smokeOpen = true
             } else if (isBatteryUrl(u)) {
                 /* 电池跑单：跳到「骑手跑单」那个独立 App（没装就给下载），不在 WebView 里跑 */
                 launchRiderDesk(context)
@@ -671,7 +684,14 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
         tagOpen = ""
         exOpen = false
         checkOpen = false
+        /* 内置页（整页盖在底栏上的那几页）也要一起关 —— 少一个就会出现
+           「内置页开着，点底栏毫无反应」（2026-12-12 赛博抽烟页踩到过）。 */
         musicOpen = false
+        noteOpen = false
+        todoOpen = false
+        pregOpen = false
+        savedOpen = false
+        smokeOpen = false
         if (!keepQuery) query = ""
         picker = PICK_NONE
         val i = visible.indexOf(id)
@@ -750,6 +770,12 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                 webUrl = null
                 musicOpen = true
             }
+            /* 赛博抽烟：给快捷方式 / 调试留一个入口，不必先绕到导航页 */
+            "smoke" -> {
+                openPost = null
+                webUrl = null
+                smokeOpen = true
+            }
         }
     }
 
@@ -759,7 +785,7 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
     BackHandler(
         enabled = webUrl != null || openPost != null || ideaOpen || aboutOpen || footOpen ||
             helpOpen || logOpen || tagOpen.isNotBlank() || exOpen || checkOpen || musicOpen ||
-            noteOpen || todoOpen || pregOpen || savedOpen || curId == TAB_READER
+            noteOpen || todoOpen || pregOpen || smokeOpen || savedOpen || curId == TAB_READER
     ) {
         when {
             /* 阅闻页：返回键先回站点首页，不直接退 App ——
@@ -767,7 +793,7 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                先逐级退回它自己的首页，退到首页后才轮到这一条） */
             webUrl == null && openPost == null && !ideaOpen && !aboutOpen && !footOpen &&
                 !helpOpen && !logOpen && !exOpen && !checkOpen && !musicOpen &&
-                !noteOpen && !todoOpen && !pregOpen && !savedOpen && curId == TAB_READER -> goTab(0)
+                !noteOpen && !todoOpen && !pregOpen && !smokeOpen && !savedOpen && curId == TAB_READER -> goTab(0)
             webUrl != null -> webUrl = null
             ideaOpen -> ideaOpen = false
             aboutOpen -> aboutOpen = false
@@ -782,6 +808,7 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
             noteOpen -> noteOpen = false
             todoOpen -> todoOpen = false
             pregOpen -> pregOpen = false
+            smokeOpen -> smokeOpen = false
             savedOpen -> savedOpen = false
             else -> openPost = null
         }
@@ -1005,6 +1032,9 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                         }
                         pregOpen -> Box(Modifier.fillMaxSize().enterRise()) {
                             PregnancyScreen { pregOpen = false }
+                        }
+                        smokeOpen -> Box(Modifier.fillMaxSize().enterRise()) {
+                            SmokeScreen { smokeOpen = false }
                         }
                         openPost != null -> {
                             /* 阅读页也走 pager：左右滑动就是上一篇 / 下一篇，跟站点 POSTS 邻页一个体验。
