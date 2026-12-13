@@ -5,6 +5,7 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -50,7 +51,12 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -119,14 +125,22 @@ private fun orientOf(v: Int, rnd: Random): IntArray =
 private class DCol(dark: Boolean) {
     /* 骰子三面跟网页版 THEME 一一对齐 —— 两端点开同一款骰子要一模一样 */
     val faceTop = if (dark) Color(0xFFF6F8FD) else Color(0xFFFFFFFF)
-    val faceL = if (dark) Color(0xFFDEE4F2) else Color(0xFFEEF3FB)
-    val faceR = if (dark) Color(0xFFC6CFE4) else Color(0xFFCCD6E8)
+    val faceL = if (dark) Color(0xFFD8E0F0) else Color(0xFFE2E9F8)
+    val faceR = if (dark) Color(0xFFBCC7DE) else Color(0xFFB7C4DD)
     val edge = if (dark) Color(0x8CFFFFFF) else Color(0x8C6C82B2)
     val edgeSoft = if (dark) Color(0x26FFFFFF) else Color(0x426C82B2)
-    val faceShade = if (dark) Color(0x1C080C18) else Color(0x1A283C6E)
-    val pip0 = if (dark) Color(0xFF454E66) else Color(0xFF5B6684)
-    val pip1 = if (dark) Color(0xFF0B0E16) else Color(0xFF1A2030)
-    val pipRing = if (dark) Color(0x61FFFFFF) else Color(0xE6FFFFFF)
+    val faceShade = if (dark) Color(0x1C080C18) else Color(0x24283C6E)
+    /* 点数：真骰子只有 1、4 是红漆；三段色做「钻进去的坑」，亮头在下内壁 */
+    val pipLo = if (dark) Color(0xFF46516A) else Color(0xFF4D586F)
+    val pipMid = if (dark) Color(0xFF1A2130) else Color(0xFF1C2230)
+    val pipDeep = Color(0xFF04060C)
+    val pipRedLo = Color(0xFFE23A34)
+    val pipRedMid = Color(0xFFB8151F)
+    val pipRedDeep = Color(0xFF5D060C)
+    val pipBevelHi = if (dark) Color(0xD9FFFFFF) else Color(0xEBFFFFFF)
+    val pipAo = if (dark) Color(0x6B060A14) else Color(0x662E3C60)
+    val accent = if (dark) Color(0x947C9CFF) else Color(0x754868DC)
+    val accentSoft = if (dark) Color(0x297C9CFF) else Color(0x244868DC)
     val shadow = if (dark) Color(0x8C000000) else Color(0x3D1E2C50)
     val label = if (dark) Color(0xD1A7B0C4) else Color(0xEB4E5878)
 
@@ -347,6 +361,8 @@ private class DiceGame {
     var bidN = 0
     var bidV = 0
     var bidBy = -1
+    /** 这一口叫点算不算斋 —— 记在叫点上，别事后读全局 zhai */
+    var bidZhai = false
     var zhai = false
 
     val lift = FloatArray(2)
@@ -360,6 +376,7 @@ private class DiceGame {
     var resultTotal = 0
     var resultBidN = 0
     var resultBidV = 0
+    var resultBrk = ""
     var resultHandA = ""
     var resultHandB = ""
 
@@ -449,6 +466,16 @@ private class DiceGame {
         return c
     }
 
+    /** 单颗算不算这口叫点 —— 口径必须和 countFace 一模一样，画面高亮才不会骗人 */
+    fun countsAs(d: Int, v: Int, zhaiNow: Boolean): Boolean =
+        d == v || (d == 1 && v != 1 && !zhaiNow)
+
+    /** 开盅后：这一排里哪些计入了这口叫点（没开盅返回 null） */
+    fun litMask(dice: IntArray, count: Int): BooleanArray? {
+        if (phase != "reveal" || bidN <= 0) return null
+        return BooleanArray(count) { countsAs(dice[it], bidV, bidZhai) }
+    }
+
     private fun liftTarget(i: Int): Float {
         if (mode == "free") return 0f
         if (phase == "reveal") return 1f
@@ -478,7 +505,7 @@ private class DiceGame {
     fun resetAll(keepScore: Boolean) {
         syncNames()
         phase = "idle"
-        bidN = 0; bidV = 0; bidBy = -1
+        bidN = 0; bidV = 0; bidBy = -1; bidZhai = false
         zhai = false
         shakeT = 0f; shakeWhich = -1
         bounce[0] = 0f; bounce[1] = 0f
@@ -587,6 +614,7 @@ private class DiceGame {
     fun submitBid(n: Int, v: Int) {
         if (phase != "bid") return
         bidN = n; bidV = v; bidBy = turn
+        bidZhai = zhai || v == 1
         if (v == 1) zhai = true
         sheet = ""
         nextTurn()
@@ -614,7 +642,14 @@ private class DiceGame {
         if (phase != "bid" || bidN <= 0) return false
         val all = IntArray(N_LIAR * 2)
         for (i in 0 until N_LIAR) { all[i] = players[0].dice[i]; all[N_LIAR + i] = players[1].dice[i] }
-        val total = countFace(all, all.size, bidV, zhai)
+        val total = countFace(all, all.size, bidV, bidZhai)
+        val direct = all.count { it == bidV }
+        val wild = if (bidV == 1 || bidZhai) 0 else all.count { it == 1 }
+        val brk = when {
+            bidV == 1 -> "$total 个 1"
+            wild > 0 -> "$direct 个 $bidV + $wild 个万能 = $total"
+            else -> "$direct 个 $bidV"
+        }
         val ok = total >= bidN
         val winner = if (ok) bidBy else 1 - bidBy
         players[winner].score += 1
@@ -623,6 +658,7 @@ private class DiceGame {
         resultTotal = total
         resultBidN = bidN
         resultBidV = bidV
+        resultBrk = brk + if (bidZhai) " · 斋" else ""
         resultText = if (ok) "实际 $total 个，够数 · ${players[winner].name} 赢"
         else "实际只有 $total 个 · ${players[winner].name} 赢"
         snapLift()
@@ -664,7 +700,7 @@ private class DiceGame {
             }
             var n = max(2, bc + 1)
             while (n > 2 && aiProb(n, bv) < 0.52) n--
-            bidN = n; bidV = bv; bidBy = 1
+            bidN = n; bidV = bv; bidBy = 1; bidZhai = zhai
             turn = 0
             snapLift()
             return
@@ -698,6 +734,7 @@ private class DiceGame {
         }
 
         bidN = bestN; bidV = bestV; bidBy = 1
+        bidZhai = zhai || bestV == 1
         if (bestV == 1) zhai = true
         turn = 0
         onSound?.invoke("clack")
@@ -865,10 +902,28 @@ private fun facePath(cx: Float, cy: Float, s: Float, which: Int): Path {
     return p
 }
 
-private fun DrawScope.drawDie(cx: Float, cy: Float, s: Float, orient: IntArray, alpha: Float, col: DCol) {
+private fun DrawScope.drawDie(
+    cx: Float, cy: Float, s: Float, orient: IntArray, alpha: Float, col: DCol,
+    glow: Boolean = false
+) {
     if (alpha <= 0.004f) return
     val g = dieGeom(cx, cy, s)
     val wd = g[0]; val hd = g[1]; val d = g[2]
+
+    /* 开盅后「算进这口叫点」的骰子，底下垫一圈强调光 */
+    if (glow) {
+        val gy = cy + hd * 0.55f
+        drawOval(
+            brush = Brush.radialGradient(
+                listOf(col.accent, col.accentSoft, Color.Transparent),
+                center = Offset(cx, gy),
+                radius = s * 1.78f
+            ),
+            topLeft = Offset(cx - s * 1.70f, gy - s * 1.48f),
+            size = Size(s * 3.40f, s * 2.96f),
+            alpha = alpha
+        )
+    }
 
     /* 接触阴影 */
     val sy = cy + hd + d * 0.90f
@@ -923,21 +978,77 @@ private fun DrawScope.drawDie(cx: Float, cy: Float, s: Float, orient: IntArray, 
     /* 点数 */
     val faces = intArrayOf(0, 1, 2)
     val vals = intArrayOf(orient[0], orient[1], orient[2])
-    val pipR = max(0.9f, s * 0.065f)
+    val pipR = max(1.2f, s * 0.086f)
     for (fi in 0..2) {
         val list = PIPS[(vals[fi] - 1).coerceIn(0, 5)]
+        /* 真骰子只有 1 点和 4 点是红漆 */
+        val red = vals[fi] == 1 || vals[fi] == 4
+        /* 顶面在等距投影下是压扁的菱形，圆点得跟着扁 */
+        val ky = if (faces[fi] == 0) 0.62f else 1f
         for (pip in list) {
             val pt = facePoint(cx, cy, s, faces[fi], pip.first * 0.52f, pip.second * 0.52f)
-            drawCircle(col.pipRing, pipR * 1.30f, pt, alpha = alpha * 0.42f)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    listOf(col.pip0, col.pip1, col.pip1),
-                    center = Offset(pt.x, pt.y - pipR * 0.38f),
-                    radius = pipR * 1.15f
-                ),
-                radius = pipR, center = pt, alpha = alpha
-            )
+            drawPip(pt.x, pt.y, pipR, ky, red, alpha, col)
         }
+    }
+}
+
+/**
+ * 一个点：真骰子的点是「钻」进去的圆坑 ——
+ * 坑底整体压深、下内壁一条柔亮带（光从上打）、下坑沿一道白瓷似的细亮边，
+ * 上内壁压暗。千万别做成中心发亮的球，那样看着是凸出来的。
+ * ky 负责等距压扁。
+ */
+private fun DrawScope.drawPip(
+    px: Float, py: Float, r: Float, ky: Float, red: Boolean, alpha: Float, col: DCol
+) {
+    val lo = if (red) col.pipRedLo else col.pipLo
+    val mid = if (red) col.pipRedMid else col.pipMid
+    val deep = if (red) col.pipRedDeep else col.pipDeep
+
+    scale(1f, ky, Offset(px, py)) {
+        /* 坑底：几乎匀漆 —— 中心一亮就成「凸起的珠子」了；
+           只让最上面四成压深，表示坑沿下方的内壁照不到光 */
+        drawCircle(
+            brush = Brush.verticalGradient(
+                0f to deep, 0.44f to mid, 1f to mid,
+                startY = py - r, endY = py + r
+            ),
+            radius = r,
+            center = Offset(px, py),
+            alpha = alpha
+        )
+        /* 收边：整圈一道很细的深色，坑口才锐利 */
+        drawCircle(
+            color = deep, radius = r, center = Offset(px, py),
+            style = Stroke(width = max(0.55f, r * 0.12f)), alpha = alpha
+        )
+        /* 下内壁受光：靠下一条细亮带 */
+        drawArc(
+            color = lo,
+            startAngle = 54f, sweepAngle = 72f, useCenter = false,
+            topLeft = Offset(px - r * 0.76f, py - r * 0.76f),
+            size = Size(r * 1.52f, r * 1.52f),
+            style = Stroke(width = max(0.5f, r * 0.30f), cap = StrokeCap.Round),
+            alpha = alpha * 0.68f
+        )
+        /* 上内壁：被坑沿挡住的暗 */
+        drawArc(
+            color = deep,
+            startAngle = 201.6f, sweepAngle = 136.8f, useCenter = false,
+            topLeft = Offset(px - r * 0.86f, py - r * 0.86f),
+            size = Size(r * 1.72f, r * 1.72f),
+            style = Stroke(width = max(0.6f, r * 0.26f), cap = StrokeCap.Round),
+            alpha = alpha * 0.40f
+        )
+        /* 坑口上沿：外面一点接触阴影 —— 小尺寸下这一笔最能让点看着是凹的 */
+        drawArc(
+            color = col.pipAo,
+            startAngle = 219.6f, sweepAngle = 100.8f, useCenter = false,
+            topLeft = Offset(px - r * 1.10f, py - r * 1.10f),
+            size = Size(r * 2.20f, r * 2.20f),
+            style = Stroke(width = max(0.5f, r * 0.26f), cap = StrokeCap.Round),
+            alpha = alpha * 0.30f
+        )
     }
 }
 
@@ -1044,7 +1155,8 @@ private fun DrawScope.drawCup(cx: Float, cyBase: Float, r: Float, h: Float, lift
 
 private fun DrawScope.drawRow(
     dice: IntArray, orient: Array<IntArray>, count: Int,
-    cy: Float, cx: Float, step: Float, size: Float, alpha: Float, col: DCol
+    cy: Float, cx: Float, step: Float, size: Float, alpha: Float, col: DCol,
+    hl: BooleanArray? = null
 ) {
     if (count <= 0) return
     val total = (count - 1) * step
@@ -1052,7 +1164,12 @@ private fun DrawScope.drawRow(
     val mid = (count - 1) / 2f
     val tilt = step * 0.19f
     for (i in 0 until count) {
-        drawDie(x0 + i * step, cy + (i - mid) * tilt, size, orient[i], alpha, col)
+        val lit = hl?.getOrNull(i)
+        drawDie(
+            x0 + i * step, cy + (i - mid) * tilt, size, orient[i],
+            if (lit == false) alpha * 0.78f else alpha,
+            col, glow = lit == true
+        )
     }
 }
 
@@ -1132,7 +1249,8 @@ private fun DrawScope.drawScene(game: DiceGame, density: Float, dark: Boolean, t
                 drawRow(
                     game.players[topIdx].dice, game.players[topIdx].orient, game.players[topIdx].n,
                     game.rowA + j.y, W / 2f + j.x, gT[0] * sc, sizeT * sc,
-                    min(1f, liftT * 1.4f), col
+                    min(1f, liftT * 1.4f), col,
+                    hl = game.litMask(game.players[topIdx].dice, game.players[topIdx].n)
                 )
             }
             drawCup(W / 2f, game.rowA + sizeT * 1.52f, gT[1], gT[2], liftT, col)
@@ -1155,7 +1273,8 @@ private fun DrawScope.drawScene(game: DiceGame, density: Float, dark: Boolean, t
                 drawRow(
                     game.players[bottom].dice, game.players[bottom].orient, game.players[bottom].n,
                     game.rowB + j.y - (bs - 1f) * 12f, W / 2f + j.x,
-                    gB[0] * sc, sizeB * sc, min(1f, liftB * 1.4f), col
+                    gB[0] * sc, sizeB * sc, min(1f, liftB * 1.4f), col,
+                    hl = game.litMask(game.players[bottom].dice, game.players[bottom].n)
                 )
             }
             drawCup(W / 2f, game.rowB + sizeB * 1.52f, gB[1], gB[2], liftB, col)
@@ -1345,12 +1464,14 @@ private fun ModePill(
     text: String, on: Boolean, pal: XyPal,
     modifier: Modifier = Modifier, onClick: () -> Unit
 ) {
+    val src = remember { MutableInteractionSource() }
     Box(
         modifier
             .height(32.dp)
+            .pressScale(src)
             .clip(RoundedCornerShape(999.dp))
             .background(if (on) pal.grad() else Brush.linearGradient(listOf(pal.glass, pal.glass)))
-            .clickable { onClick() }
+            .clickable(interactionSource = src, indication = LocalIndication.current) { onClick() }
             .padding(horizontal = 6.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -1581,7 +1702,8 @@ private fun footInfo(game: DiceGame): FootInfo {
     /* reveal */
     return FootInfo(
         if (game.mode == "poker") (if (game.resultWin < 0) "平局" else "这一把")
-        else "开！${game.resultBidN} 个 ${game.resultBidV}",
+        else "开！${game.resultBidN} 个 ${game.resultBidV}" +
+            (if (game.resultBrk.isEmpty()) "" else " · ${game.resultBrk}"),
         game.resultText, if (game.resultWin == 0 || game.vs == "duo") "win" else "lose",
         listOf(DBtn(if (game.mode == "poker") "再来一把" else "下一局", true, true) {
             game.resetAll(true)
@@ -1591,16 +1713,30 @@ private fun footInfo(game: DiceGame): FootInfo {
 
 @Composable
 private fun StepBtn(text: String, pal: XyPal, onClick: () -> Unit) {
+    val src = remember { MutableInteractionSource() }
     Box(
         Modifier
             .size(28.dp)
+            .pressScale(src)
             .clip(RoundedCornerShape(9.dp))
             .background(pal.glass)
-            .clickable { onClick() },
+            .clickable(interactionSource = src, indication = LocalIndication.current) { onClick() },
         contentAlignment = Alignment.Center
     ) {
         Text(text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = pal.text)
     }
+}
+
+/** 按下时整体缩一点、松手弹回来 —— 自带的涟漪之外再加一层手感 */
+@Composable
+private fun Modifier.pressScale(interaction: MutableInteractionSource): Modifier {
+    val pressed by interaction.collectIsPressedAsState()
+    val sc by animateFloatAsState(
+        targetValue = if (pressed) 0.964f else 1f,
+        animationSpec = spring(dampingRatio = 0.5f, stiffness = 1400f),
+        label = "press"
+    )
+    return this.graphicsLayer { scaleX = sc; scaleY = sc }
 }
 
 @Composable
@@ -1608,12 +1744,18 @@ private fun BigBtn(
     text: String, main: Boolean, enabled: Boolean, pal: XyPal,
     modifier: Modifier = Modifier, onClick: () -> Unit
 ) {
+    val src = remember { MutableInteractionSource() }
     Box(
         modifier
             .height(50.dp)
+            .pressScale(src)
             .clip(RoundedCornerShape(pal.rMd.dp))
             .background(if (main) pal.grad() else Brush.linearGradient(listOf(pal.glass2, pal.glass2)))
-            .clickable(enabled = enabled) { onClick() },
+            .clickable(
+                interactionSource = src,
+                indication = LocalIndication.current,
+                enabled = enabled
+            ) { onClick() },
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -1727,12 +1869,14 @@ private fun BidSheet(game: DiceGame, pal: XyPal) {
 
 @Composable
 private fun NumChip(text: String, on: Boolean, pal: XyPal, modifier: Modifier, onClick: () -> Unit) {
+    val src = remember { MutableInteractionSource() }
     Box(
         modifier
             .height(40.dp)
+            .pressScale(src)
             .clip(RoundedCornerShape(12.dp))
             .background(if (on) pal.grad() else Brush.linearGradient(listOf(pal.glass, pal.glass)))
-            .clickable { onClick() },
+            .clickable(interactionSource = src, indication = LocalIndication.current) { onClick() },
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -1744,27 +1888,37 @@ private fun NumChip(text: String, on: Boolean, pal: XyPal, modifier: Modifier, o
 
 @Composable
 private fun DieChip(v: Int, on: Boolean, pal: XyPal, modifier: Modifier, onClick: () -> Unit) {
+    val src = remember { MutableInteractionSource() }
     Box(
         modifier
             .height(40.dp)
+            .pressScale(src)
             .clip(RoundedCornerShape(12.dp))
             .background(if (on) pal.grad() else Brush.linearGradient(listOf(pal.glass, pal.glass)))
-            .clickable { onClick() },
+            .clickable(interactionSource = src, indication = LocalIndication.current) { onClick() },
         contentAlignment = Alignment.Center
     ) {
-        MiniDie(v, if (on) XY_INK else pal.text)
+        MiniDie(v, if (on) XY_INK else pal.text, on)
     }
 }
 
 @Composable
-private fun MiniDie(v: Int, color: Color) {
+private fun MiniDie(v: Int, color: Color, on: Boolean = false) {
+    /* 真骰子只有 1 点和 4 点是红的；选中态背景是亮渐变，红点得压深才看得清 */
+    val red = v == 1 || v == 4
+    val pipColor = when {
+        !red -> color
+        on -> Color(0xFF3F0508)
+        else -> Color(0xFFD21F2B)
+    }
     Canvas(Modifier.size(20.dp)) {
         val cell = size.minDimension * 0.30f
-        val r = size.minDimension * 0.115f
+        /* 单点比别的点大一圈 */
+        val r = size.minDimension * (if (v == 1) 0.145f else 0.115f)
         val cx = size.width / 2f
         val cy = size.height / 2f
         for (p in PIPS[(v - 1).coerceIn(0, 5)]) {
-            drawCircle(color, r, Offset(cx + p.second * cell, cy + p.first * cell))
+            drawCircle(pipColor, r, Offset(cx + p.second * cell, cy + p.first * cell))
         }
     }
 }
