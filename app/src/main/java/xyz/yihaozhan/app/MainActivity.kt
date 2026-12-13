@@ -108,6 +108,7 @@ import xyz.yihaozhan.app.ui.PickItem
 import xyz.yihaozhan.app.ui.PickerSheet
 import xyz.yihaozhan.app.ui.PostDetailScreen
 import xyz.yihaozhan.app.ui.PregnancyScreen
+import xyz.yihaozhan.app.ui.DiceScreen
 import xyz.yihaozhan.app.ui.SmokeScreen
 import xyz.yihaozhan.app.ui.PullRefresh
 import xyz.yihaozhan.app.ui.SearchOverlay
@@ -288,6 +289,14 @@ private fun isPregnantUrl(u: String): Boolean = u.contains("yuchanqi.html")
 private fun isSmokeUrl(u: String): Boolean = u.contains("smoke.html")
 
 /**
+ * 导航「万物归一」里那条「摇骰子」（`assets/tools/dice.html`）。
+ *
+ * 2.9.24 起 App 有原生版（[DiceScreen]）：一屋子人围着手机轮流传，套在 WebView 里
+ * 既听不到声、也跟不上 App 的主题变量。
+ */
+private fun isDiceUrl(u: String): Boolean = u.contains("dice.html")
+
+/**
  * 导航「万物归一」里那条「电池跑单」（`assets/tools/dianchipaodan.html`）。
  *
  * 这一条**不在 App 里重写**，认出来就一跳。
@@ -444,6 +453,8 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
     var pregOpen by rememberSaveable { mutableStateOf(false) }
     /* 赛博抽烟（2.9.21）：站点那个工具页的 Compose 原生版 */
     var smokeOpen by rememberSaveable { mutableStateOf(false) }
+    /* 摇骰子（2.9.24）：站点那个工具页的 Compose 原生版 */
+    var diceOpen by rememberSaveable { mutableStateOf(false) }
 
     /* 2.9.15：聊天室不再是「跳到网页」，改成内置浮窗 ——
        点顶栏那颗气泡，右下角浮出来，翻页也不消失（连接不断）。
@@ -604,6 +615,8 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                 pregOpen = true
             } else if (isSmokeUrl(u)) {
                 smokeOpen = true
+            } else if (isDiceUrl(u)) {
+                diceOpen = true
             } else if (isBatteryUrl(u)) {
                 /* 电池跑单：跳到「骑手跑单」那个独立 App（没装就给下载），不在 WebView 里跑 */
                 launchRiderDesk(context)
@@ -692,6 +705,7 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
         pregOpen = false
         savedOpen = false
         smokeOpen = false
+        diceOpen = false
         if (!keepQuery) query = ""
         picker = PICK_NONE
         val i = visible.indexOf(id)
@@ -776,6 +790,12 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                 webUrl = null
                 smokeOpen = true
             }
+            /* 摇骰子：同上，给快捷方式 / 调试用 */
+            "dice" -> {
+                openPost = null
+                webUrl = null
+                diceOpen = true
+            }
         }
     }
 
@@ -785,7 +805,7 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
     BackHandler(
         enabled = webUrl != null || openPost != null || ideaOpen || aboutOpen || footOpen ||
             helpOpen || logOpen || tagOpen.isNotBlank() || exOpen || checkOpen || musicOpen ||
-            noteOpen || todoOpen || pregOpen || smokeOpen || savedOpen || curId == TAB_READER
+            noteOpen || todoOpen || pregOpen || smokeOpen || diceOpen || savedOpen || curId == TAB_READER
     ) {
         when {
             /* 阅闻页：返回键先回站点首页，不直接退 App ——
@@ -793,7 +813,7 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                先逐级退回它自己的首页，退到首页后才轮到这一条） */
             webUrl == null && openPost == null && !ideaOpen && !aboutOpen && !footOpen &&
                 !helpOpen && !logOpen && !exOpen && !checkOpen && !musicOpen &&
-                !noteOpen && !todoOpen && !pregOpen && !smokeOpen && !savedOpen && curId == TAB_READER -> goTab(0)
+                !noteOpen && !todoOpen && !pregOpen && !smokeOpen && !diceOpen && !savedOpen && curId == TAB_READER -> goTab(0)
             webUrl != null -> webUrl = null
             ideaOpen -> ideaOpen = false
             aboutOpen -> aboutOpen = false
@@ -809,6 +829,7 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
             todoOpen -> todoOpen = false
             pregOpen -> pregOpen = false
             smokeOpen -> smokeOpen = false
+            diceOpen -> diceOpen = false
             savedOpen -> savedOpen = false
             else -> openPost = null
         }
@@ -1035,6 +1056,9 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                         }
                         smokeOpen -> Box(Modifier.fillMaxSize().enterRise()) {
                             SmokeScreen { smokeOpen = false }
+                        }
+                        diceOpen -> Box(Modifier.fillMaxSize().enterRise()) {
+                            DiceScreen { diceOpen = false }
                         }
                         openPost != null -> {
                             /* 阅读页也走 pager：左右滑动就是上一篇 / 下一篇，跟站点 POSTS 邻页一个体验。
