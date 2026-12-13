@@ -63,10 +63,12 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -89,8 +91,11 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -159,6 +164,17 @@ private val LIGHTER_COLORS = listOf(
     0xFFC9A24A, 0xFF2C2C2E, 0xFFB21F24, 0xFF1F5F96, 0xFF3C8C6A, 0xFFE8E2DA, 0xFF8A6B3D, 0xFF842655
 )
 
+/* 手：男的指节粗、肤色沉；女的指细、偏白，默认涂指甲。
+   fw = 手指粗细（相对烟身直径），fl = 手指长度，palm = 掌背宽度 */
+private class HandPal(
+    val fw: Float, val fl: Float, val palm: Float,
+    val skin: Color, val hi: Color, val lo: Color, val nail: Color?
+)
+private val HAND_M = HandPal(0.80f, 1.00f, 1.00f, Color(0xFFD29A76), Color(0xFFEEBC98), Color(0xFFA96F4C), null)
+private val HAND_F = HandPal(0.70f, 0.97f, 0.90f, Color(0xFFE9BDA4), Color(0xFFFADCC8), Color(0xFFBD8670), Color(0xFFD8748C))
+private val HAND_WHO = listOf("m" to "男 · 指节粗", "f" to "女 · 指头细")
+private val NAIL_COLORS = listOf(0xFFD8748C, 0xFFA5283F, 0xFFC9A24A, 0xFFE8E2DA, 0xFF6B5AA8)
+
 private fun hex(c: Long) = Color(c)
 private fun lerp(a: Float, b: Float, k: Float) = a + (b - a) * k
 
@@ -177,7 +193,7 @@ private fun shade(c: Color, amt: Float): Color = if (amt < 0) {
 
 private class SmokeParticle(
     var x: Float, var y: Float, var vx: Float, var vy: Float,
-    var r: Float, val gr: Float, val a: Float, var t: Float, val life: Float,
+    var r: Float, val gr: Float, var a: Float, var t: Float, var life: Float,
     var ph: Float, val sp: Float
 )
 
@@ -228,6 +244,8 @@ private class SmokeSim(private val ctx: Context) {
     private var tipX = 0f
     private var tipY = 0f
     private var gearIdle = 9f
+    private var holdT = 0f          // 这一口按了多久（决定呼出多大一口）
+    private var darkUI = true
 
     /* ---------- 香烟 ---------- */
     var body = 0f
@@ -259,6 +277,12 @@ private class SmokeSim(private val ctx: Context) {
     private var flame = 0f
     private var lid = 0f
     private var bump = 0f
+
+    /* ---------- 手 ---------- */
+    var handWho = "m"
+        private set
+    var nailColor = 0xFFD8748C
+        private set
 
     /* ---------- 提示 / 品牌条（偶尔变，走 state） ---------- */
     var hint by mutableStateOf("按住屏幕 · 抽一口")
@@ -355,6 +379,7 @@ private class SmokeSim(private val ctx: Context) {
     fun startPuff() {
         if (spent) return
         held = true
+        holdT = 0f
         hintFaded = true
     }
 
@@ -365,6 +390,38 @@ private class SmokeSim(private val ctx: Context) {
         repeat(14) {
             val p = rigPt(rand(-cigW * 0.3f, cigW * 0.3f), top + rand(-4f * S, 14f * S))
             particles.add(particle(p.x, p.y, 1.7f))
+        }
+        // 再从「嘴」那头呼出一口 —— 按得越久这口越大
+        exhale(holdT / 1.1f)
+        holdT = 0f
+    }
+
+    /** 呼出一口：从滤嘴再往外（假想的嘴）喷出来，顺着烟身方向往前送、略上扬。 */
+    private fun exhale(raw: Float) {
+        val s2 = raw.coerceIn(0.4f, 1.55f)
+        val a = holdA()
+        val c = cos(a)
+        val sA = sin(a)
+        /* 嘴在滤嘴再往前（左下）一点、而且偏出烟身一个烟粗，
+           不然一团烟从指头缝里冒出来，看不出是「呼」出来的。 */
+        val mouth = rigPt(-cigW * 1.55f, bottomY + filterLen * 0.30f)
+        val dx = sA
+        val dy = -c
+        val n = (12 + 19 * s2).toInt()
+        repeat(n) {
+            val sp = (120f + 165f * s2) * S * rand(0.62f, 1.35f)
+            val j = rand(-0.26f, 0.26f)
+            val p = particle(
+                mouth.x + rand(-cigW * 0.34f, cigW * 0.34f),
+                mouth.y + rand(-filterLen * 0.18f, filterLen * 0.14f),
+                1.3f + 0.45f * s2
+            )
+            p.vx = (dx * cos(j) - dy * sin(j)) * sp
+            p.vy = (dx * sin(j) + dy * cos(j)) * sp - 12f * S
+            p.r *= 1.85f
+            p.a *= 1.10f
+            p.life = rand(2.1f, 3.9f)
+            particles.add(p)
         }
     }
 
@@ -449,6 +506,29 @@ private class SmokeSim(private val ctx: Context) {
     fun setLighterType(t: String) { lighterType = t; save(); touch() }
     fun setLighterColor(c: Long) { lighterColor = c; save(); touch() }
 
+    fun setHandWho(id: String) {
+        handWho = if (id == "f") "f" else "m"
+        if (handWho == "f") slimify()
+        save()
+        touch()
+    }
+
+    fun setNailColor(c: Long) { nailColor = c; save(); touch() }
+
+    /** 选「女」时如果手上是常规粗细，顺手换成细支（不换也只是手细、烟还粗） */
+    private fun slimify() {
+        if (brand.spec != "regular") return
+        val i = SMOKE_BRANDS.indexOfFirst { it.spec == "slim" }
+        if (i < 0) return
+        brandIndex = i
+        packType = null
+        packColor = null
+        packText = ""
+        resize(W, H)
+        refreshLabel()
+        save()
+    }
+
     private fun refreshLabel() {
         val map = mapOf("hard" to "硬盒", "soft" to "软包", "slim" to "细支盒")
         label = brand.name + " · " + (map[packKind] ?: "硬盒")
@@ -466,6 +546,8 @@ private class SmokeSim(private val ctx: Context) {
             .putString("lc", lighterColor.toString())
             .putInt("n", count)
             .putBoolean("snd", soundOn)
+            .putString("hw", handWho)
+            .putString("nc", nailColor.toString())
             .apply()
     }
 
@@ -478,6 +560,8 @@ private class SmokeSim(private val ctx: Context) {
         lighterColor = prefs.getString("lc", null)?.toLongOrNull() ?: 0xFFC9A24A
         count = max(1, prefs.getInt("n", 1))
         soundOn = prefs.getBoolean("snd", true)
+        handWho = if (prefs.getString("hw", "m") == "f") "f" else "m"
+        nailColor = prefs.getString("nc", null)?.toLongOrNull() ?: 0xFFD8748C
         refreshLabel()
     }
 
@@ -516,6 +600,7 @@ private class SmokeSim(private val ctx: Context) {
 
     fun step(dt: Float) {
         time += dt
+        if (held) holdT = min(2.4f, holdT + dt)
         /* 手上夹着烟的时候，烟盒和火机是收起来的（停手约一秒再回来） */
         gearIdle = if (held) 0f else gearIdle + dt
         flame = max(0f, flame - dt * 0.72f)
@@ -660,6 +745,7 @@ private class SmokeSim(private val ctx: Context) {
 
     fun render(scope: DrawScope, density: Float, dark: Boolean, tm: TextMeasurer) {
         val t = time
+        darkUI = dark
         /* 底部一团很淡的聚焦光：深色走品牌蓝，浅色走白 */
         val spotC = if (dark) Color(0x1F7C9CFF) else Color(0xB8FFFFFF)
         scope.drawRect(
@@ -691,9 +777,11 @@ private class SmokeSim(private val ctx: Context) {
             scale(holdK, holdK, pivot = Offset.Zero)
             translate(0f, -bottomY)     // 让局部的 bottomY 落在「指间」那个点
         }) {
+            drawHandBack()              // 掌背在烟后面
             drawCigarette(g, t, 0f)
             drawFlame(g, t, 0f)
             drawCharTop(g, 0f)
+            drawHandFront()             // 手指压在滤嘴前面
         }
 
         scope.drawBlocks()
@@ -703,6 +791,276 @@ private class SmokeSim(private val ctx: Context) {
     }
 
     private class Geo(val ashL: Float, val bodyL: Float, val burnY: Float, val topY: Float)
+
+    /* ================= 手 ================= */
+    /* 整段都画在 rig 的旋转 / 缩放里：本地坐标里烟身竖直、y 向下（朝滤嘴那头），
+       手指只要贴着滤嘴摆，烟一斜手自动跟着斜。 */
+
+    private fun handPal(): HandPal {
+        val base = if (handWho == "f") HAND_F else HAND_M
+        val nail = if (base.nail == null) null else Color(nailColor)
+        if (darkUI) return if (base === HAND_F) HandPal(base.fw, base.fl, base.palm, base.skin, base.hi, base.lo, nail) else base
+        /* 浅色下把皮肤压深一点，不然白底上一双苍白的手 */
+        return HandPal(
+            base.fw, base.fl, base.palm,
+            shade(base.skin, -0.10f), shade(base.hi, -0.15f), shade(base.lo, -0.10f), nail
+        )
+    }
+
+    private fun gripY() = bottomY - filterLen * 0.63f
+
+    /** 指头 / 手掌统一用「中心线 + 半宽」建路径：中心线是二次贝塞尔（能带一点弯），
+        半宽从指根到指尖收细，两头补半圆。 */
+    private fun limbPath(
+        x1: Float, y1: Float, x2: Float, y2: Float,
+        bend: Float, w0: Float, w1: Float
+    ): Path {
+        val dx = x2 - x1
+        val dy = y2 - y1
+        val len = hypot(dx, dy).coerceAtLeast(0.0001f)
+        val cbx = (x1 + x2) / 2f + (-dy / len) * bend
+        val cby = (y1 + y2) / 2f + (dx / len) * bend
+        val n = 14
+        val lx = FloatArray(n + 1)
+        val ly = FloatArray(n + 1)
+        val rx = FloatArray(n + 1)
+        val ry = FloatArray(n + 1)
+        var t0x = dx / len
+        var t0y = dy / len
+        var t2x = t0x
+        var t2y = t0y
+        for (i in 0..n) {
+            val t = i / n.toFloat()
+            val it = 1f - t
+            val px = it * it * x1 + 2f * it * t * cbx + t * t * x2
+            val py = it * it * y1 + 2f * it * t * cby + t * t * y2
+            var tx = 2f * it * (cbx - x1) + 2f * t * (x2 - cbx)
+            var ty = 2f * it * (cby - y1) + 2f * t * (y2 - cby)
+            val tl = hypot(tx, ty).coerceAtLeast(0.0001f)
+            tx /= tl
+            ty /= tl
+            val wd = (w0 + (w1 - w0) * t) * 0.5f
+            lx[i] = px - ty * wd
+            ly[i] = py + tx * wd
+            rx[i] = px + ty * wd
+            ry[i] = py - tx * wd
+            if (i == 0) { t0x = tx; t0y = ty }
+            if (i == n) { t2x = tx; t2y = ty }
+        }
+        val aT = atan2(t2y, t2x)
+        val a0 = atan2(t0y, t0x)
+        val hpi = PI.toFloat() / 2f
+        val path = Path()
+        path.moveTo(lx[0], ly[0])
+        for (i in 1..n) path.lineTo(lx[i], ly[i])
+        for (i in 0..8) {
+            val a = aT + hpi - PI.toFloat() * i / 8f
+            path.lineTo(x2 + cos(a) * w1 * 0.5f, y2 + sin(a) * w1 * 0.5f)
+        }
+        for (i in n downTo 0) path.lineTo(rx[i], ry[i])
+        for (i in 0..8) {
+            val a = a0 - hpi - PI.toFloat() * i / 8f
+            path.lineTo(x1 + cos(a) * w0 * 0.5f, y1 + sin(a) * w0 * 0.5f)
+        }
+        path.close()
+        return path
+    }
+
+    /** 横截面渐变的两个端点：光固定从「屏幕上侧」打，所以先看截面法线朝哪边 */
+    private fun limbDir(x1: Float, y1: Float, x2: Float, y2: Float, w0: Float): Pair<Offset, Offset> {
+        val dx = x2 - x1
+        val dy = y2 - y1
+        val len = hypot(dx, dy).coerceAtLeast(0.0001f)
+        var ux = -dy / len
+        var uy = dx / len
+        if (uy > 0f) { ux = -ux; uy = -uy }
+        val h = w0 * 0.5f
+        return Offset(x1 - ux * h, y1 - uy * h) to Offset(x1 + ux * h, y1 + uy * h)
+    }
+
+    private fun DrawScope.drawFinger(
+        x1: Float, y1: Float, x2: Float, y2: Float,
+        bend: Float, w: Float, pal: HandPal
+    ) {
+        // 落影
+        drawPath(
+            limbPath(x1 + 2f, y1 + 3.4f, x2 + 2f, y2 + 3.4f, bend, w, w * 0.82f),
+            color = if (darkUI) Color(0x3D000000) else Color(0x1F7E5C4C)
+        )
+        // 指身
+        val (g0, g1) = limbDir(x1, y1, x2, y2, w)
+        drawPath(
+            limbPath(x1, y1, x2, y2, bend, w, w * 0.82f),
+            brush = Brush.linearGradient(
+                colorStops = arrayOf(
+                    0f to pal.lo, 0.32f to pal.skin, 0.76f to pal.hi, 1f to shade(pal.hi, 0.12f)
+                ),
+                start = g0, end = g1
+            )
+        )
+        // 高光：一条更细的同形叠上去
+        val (h0, h1) = limbDir(x1, y1, x2, y2, w * 0.42f)
+        drawPath(
+            limbPath(x1, y1, x2, y2, bend, w * 0.42f, w * 0.28f),
+            brush = Brush.linearGradient(
+                colorStops = arrayOf(
+                    0f to Color.Transparent,
+                    0.7f to Color.White.copy(alpha = if (darkUI) 0.12f else 0.34f),
+                    1f to Color.Transparent
+                ),
+                start = h0, end = h1
+            )
+        )
+    }
+
+    /** 指节：横着的一道暗线，别让手指像根塑料管 */
+    private fun DrawScope.drawCrease(
+        x1: Float, y1: Float, x2: Float, y2: Float,
+        bend: Float, w: Float, t: Float, alpha: Float
+    ) {
+        val dx = x2 - x1
+        val dy = y2 - y1
+        val len = hypot(dx, dy).coerceAtLeast(0.0001f)
+        val cbx = (x1 + x2) / 2f + (-dy / len) * bend
+        val cby = (y1 + y2) / 2f + (dx / len) * bend
+        val it = 1f - t
+        val px = it * it * x1 + 2f * it * t * cbx + t * t * x2
+        val py = it * it * y1 + 2f * it * t * cby + t * t * y2
+        var tx = 2f * it * (cbx - x1) + 2f * t * (x2 - cbx)
+        var ty = 2f * it * (cby - y1) + 2f * t * (y2 - cby)
+        val tl = hypot(tx, ty).coerceAtLeast(0.0001f)
+        tx /= tl
+        ty /= tl
+        val ux = -ty
+        val uy = tx
+        val hw2 = w * 0.34f
+        val path = Path().apply {
+            moveTo(px - ux * hw2, py - uy * hw2)
+            quadraticTo(px + tx * w * 0.10f, py + ty * w * 0.10f, px + ux * hw2, py + uy * hw2)
+        }
+        drawPath(
+            path,
+            color = Color(0xFF5C301E).copy(alpha = alpha),
+            style = Stroke(width = w * 0.11f, cap = StrokeCap.Round)
+        )
+    }
+
+    /** 指甲：女生涂色，男生没有 */
+    private fun DrawScope.drawNail(
+        x1: Float, y1: Float, x2: Float, y2: Float,
+        bend: Float, w: Float, pal: HandPal
+    ) {
+        val col = if (handWho == "f") Color(nailColor) else pal.nail ?: return
+        val dx = x2 - x1
+        val dy = y2 - y1
+        val len = hypot(dx, dy).coerceAtLeast(0.0001f)
+        val cbx = (x1 + x2) / 2f + (-dy / len) * bend
+        val cby = (y1 + y2) / 2f + (dx / len) * bend
+        val t = 0.76f
+        val it = 1f - t
+        val px = it * it * x1 + 2f * it * t * cbx + t * t * x2
+        val py = it * it * y1 + 2f * it * t * cby + t * t * y2
+        var tx = 2f * it * (cbx - x1) + 2f * t * (x2 - cbx)
+        var ty = 2f * it * (cby - y1) + 2f * t * (y2 - cby)
+        val tl = hypot(tx, ty).coerceAtLeast(0.0001f)
+        tx /= tl
+        ty /= tl
+        var ux = -ty
+        var uy = tx
+        if (uy > 0f) { ux = -ux; uy = -uy }
+        val cx = px + ux * w * 0.20f
+        val cy = py + uy * w * 0.20f
+        drawLine(
+            col,
+            Offset(cx - tx * w * 0.16f, cy - ty * w * 0.16f),
+            Offset(cx + tx * w * 0.13f, cy + ty * w * 0.13f),
+            strokeWidth = w * 0.23f,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            Color.White.copy(alpha = 0.30f),
+            Offset(cx - tx * w * 0.14f + ux * w * 0.06f, cy - ty * w * 0.14f + uy * w * 0.06f),
+            Offset(cx + tx * w * 0.04f + ux * w * 0.06f, cy + ty * w * 0.04f + uy * w * 0.06f),
+            strokeWidth = w * 0.07f,
+            cap = StrokeCap.Round
+        )
+    }
+
+    private fun DrawScope.drawHandBack() {
+        val pal = handPal()
+        val hw = cigW / 2f
+        val fy = gripY()
+        val fw = cigW * pal.fw
+        val kx = hw + fw * 0.42f
+        val sep = hw + fw * 0.52f
+        val pw = (sep * 2f + fw * 0.74f) * pal.palm
+        val sa = sin(holdA())
+        val ca = cos(holdA())
+        val len = cigW * 3.7f
+        val ax = kx
+        val ay = fy
+        val bx = ax + sa * len
+        val by = ay + ca * len
+
+        /* 掌背 + 手腕：上沿压在中指底下，顺着「屏幕正下方」拖出去，越往下越淡 */
+        drawPath(
+            limbPath(ax, ay, bx, by, pw * 0.22f, pw, pw * 0.32f),
+            brush = Brush.linearGradient(
+                colorStops = arrayOf(
+                    0f to pal.skin,
+                    0.10f to pal.hi,
+                    0.34f to pal.skin,
+                    0.40f to pal.skin.copy(alpha = 0.88f),
+                    0.66f to pal.skin.copy(alpha = 0.20f),
+                    1f to pal.skin.copy(alpha = 0f)
+                ),
+                start = Offset(ax, ay),
+                end = Offset(bx, by)
+            )
+        )
+
+        /* 手指压出来的那圈暗部，让掌背和手指分开，不是一块平皮肤 */
+        val aoC = Color(0xFF4A2212).copy(alpha = if (darkUI) 0.26f else 0.13f)
+        val aoR = max(fw * 0.95f, sep * 1.15f)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colorStops = arrayOf(0f to aoC, 0.6f to aoC.copy(alpha = aoC.alpha * 0.55f), 1f to Color.Transparent),
+                center = Offset(kx + fw * 0.30f, fy + sep * 0.15f),
+                radius = aoR
+            ),
+            radius = aoR,
+            center = Offset(kx + fw * 0.30f, fy + sep * 0.15f)
+        )
+
+        /* 拇指：从虎口绕到烟后面，只在滤嘴左下露出一点指节 */
+        drawFinger(
+            kx - fw * 0.10f, fy + sep * 1.50f,
+            kx - fw * 2.55f, fy + sep * 0.80f,
+            -cigW * 0.30f, fw * 0.94f, pal
+        )
+    }
+
+    private fun DrawScope.drawHandFront() {
+        val pal = handPal()
+        val hw = cigW / 2f
+        val fy = gripY()
+        val fw = cigW * pal.fw
+        val fl = cigW * 1.55f * pal.fl
+        val kx = hw + fw * 0.42f
+        val sep = hw + fw * 0.52f
+
+        // 中指（烟身下侧）
+        drawFinger(kx, fy + sep, kx - fl, fy + sep - hw * 0.20f, cigW * 0.10f, fw, pal)
+        drawCrease(kx, fy + sep, kx - fl, fy + sep - hw * 0.20f, cigW * 0.10f, fw, 0.58f, if (darkUI) 0.20f else 0.10f)
+        drawCrease(kx, fy + sep, kx - fl, fy + sep - hw * 0.20f, cigW * 0.10f, fw, 0.84f, if (darkUI) 0.16f else 0.08f)
+        drawNail(kx, fy + sep, kx - fl, fy + sep - hw * 0.20f, cigW * 0.10f, fw, pal)
+
+        // 食指（烟身上侧）
+        drawFinger(kx, fy - sep, kx - fl * 0.9f, fy - sep + hw * 0.22f, -cigW * 0.10f, fw * 0.97f, pal)
+        drawCrease(kx, fy - sep, kx - fl * 0.9f, fy - sep + hw * 0.22f, -cigW * 0.10f, fw * 0.97f, 0.58f, if (darkUI) 0.20f else 0.10f)
+        drawCrease(kx, fy - sep, kx - fl * 0.9f, fy - sep + hw * 0.22f, -cigW * 0.10f, fw * 0.97f, 0.84f, if (darkUI) 0.16f else 0.08f)
+        drawNail(kx, fy - sep, kx - fl * 0.9f, fy - sep + hw * 0.22f, -cigW * 0.10f, fw * 0.97f, pal)
+    }
 
     private fun DrawScope.drawCigarette(g: Geo, t: Float, cx: Float) {
         val w = cigW
@@ -1358,7 +1716,7 @@ private class SmokeAudio {
    界面
    ========================================================================= */
 
-private enum class SmokeSheet { None, Brand, Gear, Lighter }
+private enum class SmokeSheet { None, Brand, Gear, Lighter, Hand }
 
 @Composable
 fun SmokeScreen(onBack: () -> Unit) {
@@ -1513,14 +1871,28 @@ fun SmokeScreen(onBack: () -> Unit) {
                 title = when (sheet) {
                     SmokeSheet.Brand -> "选一款烟"
                     SmokeSheet.Lighter -> "打火机"
+                    SmokeSheet.Hand -> "手"
                     else -> "装备自由搭配"
                 },
                 onDismiss = { sheet = SmokeSheet.None }
             ) {
                 when (sheet) {
                     SmokeSheet.Brand -> BrandSheet(sim) { sheet = SmokeSheet.None }
-                    SmokeSheet.Gear -> GearSheet(sim, onLighter = { sheet = SmokeSheet.Lighter })
-                    SmokeSheet.Lighter -> LighterSheet(sim)
+                    SmokeSheet.Gear -> GearSheet(
+                        sim,
+                        onLighter = { sheet = SmokeSheet.Lighter },
+                        onHand = { sheet = SmokeSheet.Hand }
+                    )
+                    SmokeSheet.Lighter -> LighterSheet(
+                        sim,
+                        onPack = { sheet = SmokeSheet.Gear },
+                        onHand = { sheet = SmokeSheet.Hand }
+                    )
+                    SmokeSheet.Hand -> HandSheet(
+                        sim,
+                        onPack = { sheet = SmokeSheet.Gear },
+                        onLighter = { sheet = SmokeSheet.Lighter }
+                    )
                     SmokeSheet.None -> Unit
                 }
             }
@@ -1672,7 +2044,7 @@ private fun BrandCard(b: SmokeBrand, active: Boolean, modifier: Modifier, onClic
 }
 
 @Composable
-private fun GearSheet(sim: SmokeSim, onLighter: () -> Unit) {
+private fun GearSheet(sim: SmokeSim, onLighter: () -> Unit, onHand: () -> Unit) {
     @Suppress("UNUSED_EXPRESSION") sim.version
     val pal = LocalXyPal.current
     var text by remember(sim.brandIndex) { mutableStateOf(sim.packText) }
@@ -1685,10 +2057,11 @@ private fun GearSheet(sim: SmokeSim, onLighter: () -> Unit) {
             .padding(horizontal = 18.dp)
             .padding(bottom = 20.dp)
     ) {
-        /* 两个 tab */
+        /* 三个 tab：烟盒 / 打火机 / 手 */
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TabPill("烟盒", true, Modifier.weight(1f)) {}
             TabPill("打火机", false, Modifier.weight(1f)) { onLighter() }
+            TabPill("手", false, Modifier.weight(1f)) { onHand() }
         }
         Spacer(Modifier.height(16.dp))
         SmallLabel("包装盒型")
@@ -1727,7 +2100,7 @@ private fun GearSheet(sim: SmokeSim, onLighter: () -> Unit) {
 }
 
 @Composable
-private fun LighterSheet(sim: SmokeSim) {
+private fun LighterSheet(sim: SmokeSim, onPack: () -> Unit, onHand: () -> Unit) {
     @Suppress("UNUSED_EXPRESSION") sim.version
     Column(
         Modifier
@@ -1738,8 +2111,9 @@ private fun LighterSheet(sim: SmokeSim) {
             .padding(bottom = 20.dp)
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TabPill("烟盒", false, Modifier.weight(1f)) {}
+            TabPill("烟盒", false, Modifier.weight(1f)) { onPack() }
             TabPill("打火机", true, Modifier.weight(1f)) {}
+            TabPill("手", false, Modifier.weight(1f)) { onHand() }
         }
         Spacer(Modifier.height(16.dp))
         SmallLabel("打火机类型")
@@ -1753,6 +2127,44 @@ private fun LighterSheet(sim: SmokeSim) {
         SwatchRow(LIGHTER_COLORS, Color(sim.lighterColor)) { sim.setLighterColor(it) }
         Spacer(Modifier.height(14.dp))
         Text("点画面右下角的打火机即可点火", fontSize = 11.sp, color = LocalXyPal.current.mute)
+    }
+}
+
+@Composable
+private fun HandSheet(sim: SmokeSim, onPack: () -> Unit, onLighter: () -> Unit) {
+    @Suppress("UNUSED_EXPRESSION") sim.version
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(max = 420.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 18.dp)
+            .padding(bottom = 20.dp)
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TabPill("烟盒", false, Modifier.weight(1f)) { onPack() }
+            TabPill("打火机", false, Modifier.weight(1f)) { onLighter() }
+            TabPill("手", true, Modifier.weight(1f)) {}
+        }
+        Spacer(Modifier.height(16.dp))
+        SmallLabel("手")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HAND_WHO.forEach { (id, name) ->
+                Chip(name, sim.handWho == id) { sim.setHandWho(id) }
+            }
+        }
+        if (sim.handWho == "f") {
+            Spacer(Modifier.height(16.dp))
+            SmallLabel("指甲")
+            SwatchRow(NAIL_COLORS, Color(sim.nailColor)) { sim.setNailColor(it) }
+        }
+        Spacer(Modifier.height(14.dp))
+        Text(
+            if (sim.handWho == "f") "女的默认换细支 —— 想抽粗支去「烟盒」页签换"
+            else "按住画面抽一口，松手会带出一口烟",
+            fontSize = 11.sp,
+            color = LocalXyPal.current.mute
+        )
     }
 }
 
