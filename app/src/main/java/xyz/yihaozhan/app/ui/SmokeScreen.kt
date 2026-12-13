@@ -57,15 +57,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
@@ -199,6 +202,12 @@ private class SmokeBlock(
  * 一整套模拟状态 + 绘制。所有尺寸按「网页版的 CSS 像素」算，画的时候整块按 density 缩放，
  * 这样两端的比例是同一份，改一个数两边一起对。
  */
+/* 烟盒 / 火机相对烟身的比例：原来 1:3.7 像玩具，按真包 85mm 往回调到 1.55 */
+private const val GEAR = 1.55f
+private const val GEAR_LIFT = 108f
+/* 从竖直往右倒的角度：1.10 rad ≈ 比水平高 27°，就是手指夹着烟的样子 */
+private const val HOLD_ANGLE = 1.10f
+
 private class SmokeSim(private val ctx: Context) {
 
     /* ---------- 画布与布局 ---------- */
@@ -212,6 +221,13 @@ private class SmokeSim(private val ctx: Context) {
     private var filterLen = 100f
     private var ashMax = 130f
     private var inited = false
+
+    /* 拿法（2.9.22 按真人改）：滤嘴在指间、燃点朝右上 ≈ 比水平高 27°。
+       holdK 是整根的屏显缩放 —— 斜过来以后横向占位变大，得按视口收一收。 */
+    private var holdK = 1f
+    private var tipX = 0f
+    private var tipY = 0f
+    private var gearIdle = 9f
 
     /* ---------- 香烟 ---------- */
     var body = 0f
@@ -309,6 +325,21 @@ private class SmokeSim(private val ctx: Context) {
             body = body.coerceIn(filterLen + 14f * S, maxBody)
             ash = ash.coerceIn(0f, ashMax)
         }
+
+        /* 斜着拿：整根按视口收敛，横着别顶到屏幕边。
+           参考长度取「最长整根的 90%」—— 用满长算的话，刚点着时右下角会空一大块。 */
+        val lMax = maxBody + ashMax
+        val fitH = H * 0.46f
+        holdK = min(
+            1.7f,
+            min(
+                min(W * 0.78f, 640f * S) / (sin(HOLD_ANGLE) * lMax),
+                fitH / (cos(HOLD_ANGLE) * lMax)
+            )
+        )
+        val lh = lMax * 0.9f * holdK
+        tipX = W * 0.5f - sin(HOLD_ANGLE) * lh * 0.5f
+        tipY = H * 0.47f + cos(HOLD_ANGLE) * lh * 0.5f
     }
 
     private fun specOf(k: String): FloatArray = when (k) {
@@ -332,26 +363,31 @@ private class SmokeSim(private val ctx: Context) {
         held = false
         val top = burnY() - ashNow()
         repeat(14) {
-            particles.add(particle(W / 2f + rand(-cigW * 0.3f, cigW * 0.3f), top + rand(-4f * S, 14f * S), 1.7f))
+            val p = rigPt(rand(-cigW * 0.3f, cigW * 0.3f), top + rand(-4f * S, 14f * S))
+            particles.add(particle(p.x, p.y, 1.7f))
         }
     }
 
     fun dropAsh() {
         val len = ashNow()
         if (len < 14f * S) return
+        /* 掉下来的那段灰一开始还带着烟身的角度，然后才翻滚 */
+        val alen = len * 0.82f
+        val mid = rigPt(0f, burnY() - len + len * 0.5f)
         blocks.add(
             SmokeBlock(
-                x = W / 2f, y = burnY() - len, w = cigW, len = len * 0.82f,
+                x = mid.x, y = mid.y - alen * 0.5f, w = cigW * holdK, len = alen,
                 vx = rand(-4f, 4f) * S, vy = rand(4f, 16f) * S,
-                rot = 0f, vr = rand(-0.26f, 0.26f) * S, t = 0f, life = 1.08f
+                rot = holdA(), vr = rand(-0.5f, 0.5f) * S, t = 0f, life = 1.08f
             )
         )
         val pieces = (len / 11f).toInt()
         repeat(pieces) {
+            val dp = rigPt(rand(-cigW * 0.5f, cigW * 0.5f), burnY() - len + rand(0f, len))
             debris.add(
                 SmokeDebris(
-                    x = W / 2f + rand(-cigW * 0.5f, cigW * 0.5f),
-                    y = burnY() - len + rand(0f, len),
+                    x = dp.x,
+                    y = dp.y,
                     vx = rand(-18f, 18f) * S, vy = rand(-12f, 18f) * S,
                     r = rand(0.9f, 2.4f) * S, w = rand(2.5f, 5f) * S,
                     a = rand(0.25f, 0.6f), t = 0f, life = rand(1.1f, 2.0f),
@@ -450,6 +486,20 @@ private class SmokeSim(private val ctx: Context) {
     private fun ashNow() = min(ash, ashMax)
     private fun burnY() = bottomY - body
 
+    /** 当前角度：抽的时候往嘴边抬一点 */
+    private fun holdA() = HOLD_ANGLE + puff * 0.14f
+
+    /** 局部坐标（x 沿烟身横截面、y 以 bottomY 为底）→ 屏幕坐标。
+        烟是斜的，烟雾 / 火星 / 掉灰的起点都得过这一层，不能直接拿 W/2 当 x。 */
+    private fun rigPt(lx: Float, ly: Float): Offset {
+        val a = holdA()
+        val c = kotlin.math.cos(a)
+        val s = sin(a)
+        val dx = lx * holdK
+        val dy = (ly - bottomY) * holdK
+        return Offset(tipX + dx * c - dy * s, tipY + dx * s + dy * c)
+    }
+
     private fun rand(a: Float, b: Float) = a + Random.nextFloat() * (b - a)
 
     private fun particle(x: Float, y: Float, intensity: Float): SmokeParticle {
@@ -466,6 +516,8 @@ private class SmokeSim(private val ctx: Context) {
 
     fun step(dt: Float) {
         time += dt
+        /* 手上夹着烟的时候，烟盒和火机是收起来的（停手约一秒再回来） */
+        gearIdle = if (held) 0f else gearIdle + dt
         flame = max(0f, flame - dt * 0.72f)
         lid = max(0f, lid - dt * 0.30f)
         bump = max(0f, bump - dt * 3.6f)
@@ -511,12 +563,8 @@ private class SmokeSim(private val ctx: Context) {
             val top = burnY() - ashNow()
             repeat(n) {
                 val k = if (held) 1.45f else 0.5f
-                particles.add(
-                    particle(
-                        W / 2f + rand(-cigW * 0.44f, cigW * 0.44f),
-                        top + rand(-6f * S, 22f * S), k
-                    )
-                )
+                val sp = rigPt(rand(-cigW * 0.44f, cigW * 0.44f), top + rand(-6f * S, 22f * S))
+                particles.add(particle(sp.x, sp.y, k))
             }
             if (particles.size > 520) {
                 while (particles.size > 520) particles.removeAt(0)
@@ -524,11 +572,11 @@ private class SmokeSim(private val ctx: Context) {
         }
         /* 火星 */
         if (held && Random.nextFloat() < dt * (6f + 14f * puff)) {
-            val by = burnY()
+            val ep = rigPt(rand(-cigW * 0.42f, cigW * 0.42f), burnY() + rand(-3f * S, 3f * S))
             embers.add(
                 SmokeEmber(
-                    x = W / 2f + rand(-cigW * 0.42f, cigW * 0.42f),
-                    y = by + rand(-3f * S, 3f * S),
+                    x = ep.x,
+                    y = ep.y,
                     vx = rand(-26f, 26f) * S, vy = -rand(30f, 80f) * S,
                     r = rand(0.9f, 2.2f) * S, t = 0f, life = rand(0.5f, 1.1f)
                 )
@@ -582,23 +630,29 @@ private class SmokeSim(private val ctx: Context) {
 
     /* ================= 命中区（跟网页版一致，按 S 缩放） ================= */
 
+    /* 烟盒 / 火机是「放在桌上」的，贴底左右两角；按真包比例放大（原来 1:3.7 像玩具） */
     private fun packRect(): FloatArray {
         val slim = packKind == "slim"
-        val pw = (if (slim) 58f else 74f) * S
-        val ph = (if (slim) 112f else 96f) * S
-        return floatArrayOf(W / 2f - cigW / 2f - 18f * S - pw, bottomY - ph, pw, ph)
+        val pw = (if (slim) 58f else 74f) * S * GEAR
+        val ph = (if (slim) 112f else 96f) * S * GEAR
+        return floatArrayOf(max(16f * S, 14f), H - ph - GEAR_LIFT, pw, ph)
     }
 
     private fun lighterRect(): FloatArray =
-        floatArrayOf(W / 2f + cigW / 2f + 18f * S, bottomY - 58f * S, 34f * S, 58f * S)
+        floatArrayOf(W - 16f * S - 34f * S * GEAR - 2f, H - 58f * S * GEAR - GEAR_LIFT, 34f * S * GEAR, 58f * S * GEAR)
+
+    private fun gearAlpha() = ((gearIdle - 0.85f) / 0.55f).coerceIn(0f, 1f)
 
     private fun hit(r: FloatArray, x: Float, y: Float): Boolean =
         x >= r[0] - 8f * S && x <= r[0] + r[2] + 10f * S &&
             y >= r[1] - 18f * S && y <= r[1] + r[3] + 10f * S
 
     fun tapAt(x: Float, y: Float): Boolean {
-        if (hit(packRect(), x, y)) { takeFromPack(); return true }
-        if (hit(lighterRect(), x, y)) { lightUp(); return true }
+        /* 收起来的时候不接点击 —— 不然看不见的烟盒还能被点到 */
+        if (gearAlpha() > 0.55f) {
+            if (hit(packRect(), x, y)) { takeFromPack(); return true }
+            if (hit(lighterRect(), x, y)) { lightUp(); return true }
+        }
         return false
     }
 
@@ -618,25 +672,41 @@ private class SmokeSim(private val ctx: Context) {
 
         val g = Geo(ashNow(), body, burnY(), burnY() - ashNow())
 
-        scope.drawPack(t, dark)
-        scope.drawLighter(t)
-        scope.drawCigarette(g, t)
+        /* 烟盒 / 火机：抽的时候淡出（真人抽的时候它们收在口袋里） */
+        val ga = gearAlpha()
+        if (ga > 0.01f) {
+            val layer = Paint().apply { alpha = ga }
+            scope.drawIntoCanvas { it.saveLayer(Rect(0f, 0f, W, H), layer) }
+            scope.drawPack(t, dark)
+            scope.drawLighter(t)
+            scope.drawPackText(tm)
+            scope.drawIntoCanvas { it.restore() }
+        }
+
+        /* 整根烟（含烟灰、火点、焦面）塞进同一个旋转里画：
+           这么写烟身是斜的，烟灰和火点自然跟着斜，不用每个绘制函数各改一套坐标。 */
+        scope.withTransform({
+            translate(tipX, tipY)
+            rotate(degrees = holdA() * 57.2958f, pivot = Offset.Zero)
+            scale(holdK, holdK, pivot = Offset.Zero)
+            translate(0f, -bottomY)     // 让局部的 bottomY 落在「指间」那个点
+        }) {
+            drawCigarette(g, t, 0f)
+            drawFlame(g, t, 0f)
+            drawCharTop(g, 0f)
+        }
+
         scope.drawBlocks()
-        scope.drawFlame(g, t)
-        scope.drawCharTop(g)
         scope.drawEmbers()
         scope.drawSmoke()
         scope.drawDebris()
-        /* 盒面文字最后画：它不参与任何 clip，省得被渐变盖住 */
-        scope.drawPackText(tm)
     }
 
     private class Geo(val ashL: Float, val bodyL: Float, val burnY: Float, val topY: Float)
 
-    private fun DrawScope.drawCigarette(g: Geo, t: Float) {
+    private fun DrawScope.drawCigarette(g: Geo, t: Float, cx: Float) {
         val w = cigW
         val hw = w / 2f
-        val cx = W / 2f + sin(t * 1.1f) * 0.5f
         val paperTop = g.burnY
         val filterTop = bottomY - filterLen
         val paper = hex(brand.paper)
@@ -839,11 +909,10 @@ private class SmokeSim(private val ctx: Context) {
     }
 
     /** 燃点：外围氛围光 + 横向亮带 + 渗进纸里的暖光 + 核心亮点（都用叠加混合） */
-    private fun DrawScope.drawFlame(g: Geo, t: Float) {
+    private fun DrawScope.drawFlame(g: Geo, t: Float, cx: Float) {
         val k = 0.02f + 0.90f * heat
         val flicker = 0.93f + sin(t * 9.1f) * 0.05f + sin(t * 3.3f) * 0.03f
         val hw = cigW / 2f
-        val cx = W / 2f + sin(t * 1.1f) * 0.5f
         val gy = g.burnY
 
         val R = cigW * (1.34f + 0.34f * heat)
@@ -903,10 +972,9 @@ private class SmokeSim(private val ctx: Context) {
     }
 
     /** 灰没了以后纸顶那一圈焦黑 */
-    private fun DrawScope.drawCharTop(g: Geo) {
+    private fun DrawScope.drawCharTop(g: Geo, cx: Float) {
         if (g.ashL > 10f * S) return
         val hw = cigW / 2f
-        val cx = W / 2f + sin(time * 1.1f) * 0.5f
         val top = g.burnY
         val a = (1f - g.ashL / (10f * S)).coerceIn(0f, 1f)
         val path = Path()
@@ -1017,7 +1085,7 @@ private class SmokeSim(private val ctx: Context) {
         val w = r[2]
         val h = r[3]
         val accent = hex(brand.box2)
-        val mainSize = min(w * 0.27f, 16f * S)
+        val mainSize = min(w * 0.22f, 22f * S)
         val name = packText.ifBlank { brand.name }
         /* 注意：这段是在 scale(density) 之后画的，本地单位就是「网页版的 css px」，
            所以坐标不乘 density；字号要除以 density 才能抵掉外面那层缩放。 */
@@ -1042,7 +1110,7 @@ private class SmokeSim(private val ctx: Context) {
         )
         val sm = tm.measure(
             brand.sub,
-            style = TextStyle(fontSize = (8.5f / density).sp, color = accent.copy(alpha = 0.72f)),
+            style = TextStyle(fontSize = (10.5f * S / density).sp, color = accent.copy(alpha = 0.72f)),
             maxLines = 1
         )
         drawText(
@@ -1062,8 +1130,8 @@ private class SmokeSim(private val ctx: Context) {
         var w = r[2]
         var h = r[3]
         when (lighterType) {
-            "press" -> { w = 27f * S; h = 64f * S; x = r[0] + (r[2] - w) / 2f }
-            "electric" -> { w = 29f * S; h = 48f * S; x = r[0] + (r[2] - w) / 2f; y = r[1] + (r[3] - h) }
+            "press" -> { w = r[2] * 0.79f; h = r[3] * 1.10f; x = r[0] + (r[2] - w) / 2f }
+            "electric" -> { w = r[2] * 0.85f; h = r[3] * 0.83f; x = r[0] + (r[2] - w) / 2f; y = r[1] + (r[3] - h) }
         }
         drawRoundRect(
             brush = Brush.horizontalGradient(
