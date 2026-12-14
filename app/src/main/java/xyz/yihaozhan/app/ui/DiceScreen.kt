@@ -2344,6 +2344,8 @@ private fun NameRow(
                 value = value,
                 onValueChange = { if (it.length <= NAME_MAX) onChange(it) },
                 singleLine = true,
+                /* 撑满整行：不然只有文字那几个像素能点，点旁边没反应 */
+                modifier = Modifier.fillMaxWidth(),
                 textStyle = TextStyle(
                     fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = pal.text
                 ),
