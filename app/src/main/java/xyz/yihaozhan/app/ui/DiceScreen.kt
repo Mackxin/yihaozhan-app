@@ -7,6 +7,7 @@ import android.media.AudioTrack
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -22,12 +23,15 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Phone
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,17 +39,20 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -60,6 +67,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -94,6 +102,7 @@ import kotlin.random.Random
    ========================================================================= */
 
 private const val N_LIAR = 5
+private const val NAME_MAX = 8
 
 /* ------------------------------------------------------------------ 点数布局 */
 
@@ -142,7 +151,11 @@ private class DCol(dark: Boolean) {
     val accent = if (dark) Color(0x947C9CFF) else Color(0x754868DC)
     val accentSoft = if (dark) Color(0x297C9CFF) else Color(0x244868DC)
     val shadow = if (dark) Color(0x8C000000) else Color(0x3D1E2C50)
-    val label = if (dark) Color(0xD1A7B0C4) else Color(0xEB4E5878)
+    val label = if (dark) Color(0xF5CBD3E4) else Color(0xEB4E5878)
+    /* 盅外面的名字牌：再加上一块半透明底，压到什么地方都读得清 */
+    val labelBg = if (dark) Color(0xB30A0D14) else Color(0xD1FAFCFF)
+    val labelLine = if (dark) Color(0x21FFFFFF) else Color(0x42788CBE)
+    val labelOn = if (dark) Color(0xFF9FB4FF) else Color(0xFF3F63D8)
 
     val cup0 = if (dark) Color(0xFF070A12) else Color(0xFF39445F)
     val cup1 = if (dark) Color(0xFF1C2334) else Color(0xFF4A577A)
@@ -174,7 +187,7 @@ private class DiceAudio {
 
     val shakeBuf: ShortArray by lazy { buildShake() }
     val openBuf: ShortArray by lazy { buildOpen() }
-    val clackBuf: ShortArray by lazy { buildClack(0.11f, 2100f, 0.55f) }
+    val clackBuf: ShortArray by lazy { buildClack(0.16f, 2100f, 0.9f) }
 
     private fun biquadBand(buf: FloatArray, f0: Float, q: Float) {
         val w0 = 2.0 * Math.PI * f0 / sr
@@ -194,18 +207,34 @@ private class DiceAudio {
         }
     }
 
+    /** 软限幅：比直接 coerceIn 少一层数字味，撞得越狠越像真东西 */
+    private fun toShort(mix: FloatArray, gain: Float): ShortArray {
+        val out = ShortArray(mix.size)
+        for (i in mix.indices) {
+            val x = mix[i] * gain
+            val y = x / (1f + abs(x)) * 1.45f
+            out[i] = (y.coerceIn(-1f, 1f) * 32000f).toInt().toShort()
+        }
+        return out
+    }
+
     private fun buildClack(dur: Float, freq: Float, amp: Float): ShortArray {
         val n = (sr * dur).toInt()
         val f = FloatArray(n)
         for (i in 0 until n) f[i] = (rng.nextFloat() * 2f - 1f)
-        biquadBand(f, freq, 2.2f)
-        val out = ShortArray(n)
+        biquadBand(f, freq, 2.0f)
+        val mix = FloatArray(n)
+        var ph = 0.0
         for (i in 0 until n) {
             val t = i.toFloat() / sr
-            val env = Math.exp((-t * 55.0).toDouble()).toFloat()
-            out[i] = (f[i] * env * amp * 9000f).toInt().coerceIn(-32000, 32000).toShort()
+            val env = Math.exp((-t * 46.0)).toFloat()
+            /* 低频那一下「笃」：没有它，声音是纸片 */
+            val bf = 195f * Math.exp((-t * 14.0)).toFloat() + 68f
+            ph += 2.0 * PI * bf / sr
+            val body = Math.sin(ph).toFloat() * Math.exp((-t * 28.0)).toFloat() * 0.62f
+            mix[i] = f[i] * env * amp + body * amp
         }
-        return out
+        return toShort(mix, 12000f)
     }
 
     private fun buildShake(): ShortArray {
@@ -213,80 +242,89 @@ private class DiceAudio {
         val n = (sr * dur).toInt()
         val mix = FloatArray(n)
 
-        /* 摩擦底噪：低通的白噪，很轻 */
+        fun envAt(t: Float): Float = when {
+            t < 0.05f -> t / 0.05f
+            t > 0.85f -> ((1.05f - t) / 0.20f).coerceIn(0f, 1f)
+            else -> 1f
+        }
+
+        /* 闷滚：低通白噪 */
         var lp = 0f
         for (i in 0 until n) {
             val t = i.toFloat() / sr
             lp += (rng.nextFloat() * 2f - 1f - lp) * 0.06f
-            val env = when {
-                t < 0.05f -> t / 0.05f
-                t > 0.85f -> ((1.05f - t) / 0.20f).coerceIn(0f, 1f)
-                else -> 1f
-            }
-            mix[i] += lp * 0.55f * env
+            mix[i] += lp * 1.05f * envAt(t)
+        }
+
+        /* 哗啦：带通噪声再乘一个 13.5Hz 的搓音，像骰子在盅里翻 */
+        val rattle = FloatArray(n) { rng.nextFloat() * 2f - 1f }
+        biquadBand(rattle, 2300f, 0.9f)
+        for (i in 0 until n) {
+            val t = i.toFloat() / sr
+            val lfo = 0.55f + 0.45f * sin(2.0 * PI * 13.5 * t).toFloat()
+            mix[i] += rattle[i] * envAt(t) * lfo * 1.55f
         }
 
         /* 十几下撞击，越往后越稀 */
         var t = 0.02f
-        var k = 0
         while (t < 0.92f) {
-            val start = (t * sr).toInt()
+            val startIdx = (t * sr).toInt()
             val freq = 1100f + rng.nextFloat() * 2100f
-            val amp = 0.25f + rng.nextFloat() * 0.75f * (1f - t / 1.2f)
+            val amp = (0.3f + rng.nextFloat() * 0.8f * (1f - t / 1.2f)) * 1.35f
             val len = (sr * 0.09f).toInt()
-            val burst = FloatArray(len)
-            for (i in 0 until len) burst[i] = rng.nextFloat() * 2f - 1f
-            biquadBand(burst, freq, 2.6f)
+            val burst = FloatArray(len) { rng.nextFloat() * 2f - 1f }
+            biquadBand(burst, freq, 2.4f)
             for (i in 0 until len) {
-                val idx = start + i
+                val idx = startIdx + i
                 if (idx >= n) break
                 val et = i.toFloat() / sr
-                mix[idx] += burst[i] * Math.exp((-et * 48.0).toDouble()).toFloat() * amp
+                mix[idx] += burst[i] * Math.exp((-et * 46.0)).toFloat() * amp
             }
-            k++
-            t += 0.035f + rng.nextFloat() * 0.075f + (t / 1.0f) * 0.03f
+            t += 0.032f + rng.nextFloat() * 0.070f + (t / 1.0f) * 0.028f
         }
 
-        val out = ShortArray(n)
-        for (i in 0 until n) {
-            out[i] = (mix[i] * 12000f).toInt().coerceIn(-32000, 32000).toShort()
-        }
-        return out
+        return toShort(mix, 13500f)
     }
 
     private fun buildOpen(): ShortArray {
-        val n = (sr * 0.42f).toInt()
+        val n = (sr * 0.48f).toInt()
         val mix = FloatArray(n)
+
+        /* 提盅的一口气 */
+        val swoosh = FloatArray(n) { rng.nextFloat() * 2f - 1f }
+        biquadBand(swoosh, 1500f, 1.0f)
+        for (i in 0 until n) {
+            val t = i.toFloat() / sr
+            val env = if (t < 0.13f) (t / 0.13f) else Math.exp((-(t - 0.13f) * 16.0)).toFloat()
+            mix[i] += swoosh[i] * env * 0.85f
+        }
+
         /* 闷响：低频正弦快速下滑 */
         var phase = 0.0
         for (i in 0 until n) {
             val t = i.toFloat() / sr
-            val f = 160f * Math.exp((-t * 6.0)).toFloat() + 60f
-            phase += 2.0 * Math.PI * f / sr
-            val env = Math.exp((-t * 11.0).toDouble()).toFloat()
-            mix[i] += (Math.sin(phase).toFloat()) * env * 0.55f
+            val f = 165f * Math.exp((-t * 5.5)).toFloat() + 56f
+            phase += 2.0 * PI * f / sr
+            val env = Math.exp((-t * 9.0)).toFloat()
+            mix[i] += Math.sin(phase).toFloat() * env * 0.9f
         }
-        /* 三下骰子落桌 */
-        val offs = floatArrayOf(0.055f, 0.105f, 0.150f)
+
+        /* 五下骰子落桌 */
+        val offs = floatArrayOf(0.065f, 0.108f, 0.152f, 0.196f, 0.242f)
         for (o in offs) {
-            val start = (o * sr).toInt()
-            val freq = 1300f + rng.nextFloat() * 1500f
+            val startIdx = (o * sr).toInt()
+            val freq = 1250f + rng.nextFloat() * 1600f
             val len = (sr * 0.09f).toInt()
-            val burst = FloatArray(len)
-            for (i in 0 until len) burst[i] = rng.nextFloat() * 2f - 1f
-            biquadBand(burst, freq, 2.4f)
+            val burst = FloatArray(len) { rng.nextFloat() * 2f - 1f }
+            biquadBand(burst, freq, 2.2f)
             for (i in 0 until len) {
-                val idx = start + i
+                val idx = startIdx + i
                 if (idx >= n) break
                 val et = i.toFloat() / sr
-                mix[idx] += burst[i] * Math.exp((-et * 50.0).toDouble()).toFloat() * 0.6f
+                mix[idx] += burst[i] * Math.exp((-et * 46.0)).toFloat() * 0.78f
             }
         }
-        val out = ShortArray(n)
-        for (i in 0 until n) {
-            out[i] = (mix[i] * 13000f).toInt().coerceIn(-32000, 32000).toShort()
-        }
-        return out
+        return toShort(mix, 15000f)
     }
 
     private fun trackFor(buf: ShortArray): AudioTrack? {
@@ -423,6 +461,29 @@ private class DiceGame {
 
     fun touch() { version++ }
 
+    /** 打开叫点面板：默认就给一个「比上家大」的组合，别让人一进来就看见红字 */
+    fun openBid() {
+        if (bidN > 0) {
+            bidSelN = bidN
+            if (bidV < 6) bidSelV = bidV + 1
+            else { bidSelN = min(10, bidN + 1); bidSelV = 2 }
+        } else {
+            bidSelN = 1; bidSelV = 2
+        }
+        sheet = "bid"
+        touch()
+    }
+
+    /** 改名字：三位都写进去，当前对手按 vs 取 */
+    fun applyNames(a: String, other: String) {
+        nameA = a
+        if (vs == "ai") nameAI = other else nameB = other
+        syncNames()
+        touch()
+    }
+
+    fun otherName(): String = if (vs == "ai") nameAI else nameB
+
     fun resize(w: Float, h: Float) {
         W = w
         H = h
@@ -498,8 +559,20 @@ private class DiceGame {
 
     /* ------------------------------------------------ 开局 */
 
+    /* 自定义名字：存在 SharedPreferences 里（键 xingyu.dice.names.*），这里只做清洗 */
+    var nameA = "玩家 A"
+    var nameB = "玩家 B"
+    var nameAI = "AI"
+
+    fun cleanName(raw: String, fallback: String): String {
+        val t = raw.replace(Regex("[\\r\\n\\t]"), " ").replace(Regex("\\s+"), " ").trim()
+        if (t.isEmpty()) return fallback
+        return if (t.length > NAME_MAX) t.substring(0, NAME_MAX) else t
+    }
+
     private fun syncNames() {
-        players[1].name = if (vs == "ai") "AI" else "玩家 B"
+        players[0].name = cleanName(nameA, "玩家 A")
+        players[1].name = if (vs == "ai") cleanName(nameAI, "AI") else cleanName(nameB, "玩家 B")
     }
 
     fun resetAll(keepScore: Boolean) {
@@ -1206,13 +1279,15 @@ private fun DrawScope.drawScene(game: DiceGame, density: Float, dark: Boolean, t
 
     val labelStyle = TextStyle(
         color = col.label,
-        fontSize = (11.5f / density).sp,
+        fontSize = (11f / density).sp,
         fontWeight = FontWeight.SemiBold
     )
 
-    fun label(text: String, x: Float, y: Float, style: TextStyle) {
-        val m = tm.measure(text, style)
-        drawText(m, topLeft = Offset(x - m.size.width / 2f, y - m.size.height / 2f))
+    /* 名字牌先攒着，两个盅都画完再统一画 —— 跟网页版同一个坑：
+       先画上排的名字，下面那只大盅一铺上来就把字压掉一半。 */
+    val labels = ArrayList<Pair<String, Pair<Offset, Boolean>>>()
+    fun pushLabel(text: String, x: Float, y: Float, on: Boolean) {
+        labels.add(text to (Offset(x, y) to on))
     }
 
     when (game.mode) {
@@ -1261,8 +1336,12 @@ private fun DrawScope.drawScene(game: DiceGame, density: Float, dark: Boolean, t
                 else -> ""
             }
             /* 比大小里上排固定是玩家 B；大话骰里也是 B（人机模式 AI 在 B 位） */
-            label(game.players[topIdx].name + sub,
-                W / 2f, game.rowA + sizeT * 1.52f + gT[1] * 0.32f + 15f, labelStyle)
+            val cupTopBase = game.rowA + sizeT * 1.52f
+            pushLabel(
+                game.players[topIdx].name + sub, W / 2f,
+                max(15f, cupTopBase - gT[2] - gT[1] * 0.32f - 13f),
+                game.phase == "bid" && game.turn == topIdx
+            )
 
             /* 下排 */
             val liftB = game.lift[bottom]
@@ -1278,7 +1357,41 @@ private fun DrawScope.drawScene(game: DiceGame, density: Float, dark: Boolean, t
                 )
             }
             drawCup(W / 2f, game.rowB + sizeB * 1.52f, gB[1], gB[2], liftB, col)
+            pushLabel(
+                game.players[bottom].name + (if (game.vs == "ai" && bottom == 0) " · 你" else ""),
+                W / 2f, game.rowB + sizeB * 1.52f + gB[1] * 0.32f + 17f,
+                game.phase == "bid" && game.turn == bottom
+            )
         }
+    }
+
+    /* 名牌统一画在最上层，谁也别想盖它 */
+    for (item in labels) {
+        val text = item.first
+        val center = item.second.first
+        val on = item.second.second
+        val m = tm.measure(text, labelStyle)
+        val padX = 9f
+        val h = 21f
+        val dotW = if (on) 11f else 0f
+        val w = m.size.width + padX * 2f + dotW
+        val left = center.x - w / 2f
+        val top = center.y - h / 2f
+        drawRoundRect(
+            color = col.labelBg,
+            topLeft = Offset(left, top),
+            size = Size(w, h),
+            cornerRadius = CornerRadius(h / 2f)
+        )
+        drawRoundRect(
+            color = col.labelLine,
+            topLeft = Offset(left, top),
+            size = Size(w, h),
+            cornerRadius = CornerRadius(h / 2f),
+            style = Stroke(1f)
+        )
+        if (on) drawCircle(col.labelOn, 3f, Offset(left + padX + 1f, center.y))
+        drawText(m, topLeft = Offset(left + padX + dotW, center.y - m.size.height / 2f))
     }
 }
 
@@ -1296,7 +1409,17 @@ private fun bounceScale(b: Float): Float {
 fun DiceScreen(onBack: () -> Unit) {
     val pal = LocalXyPal.current
     val density = LocalDensity.current.density
-    val game = remember { DiceGame() }
+    val ctx = LocalContext.current
+    /* 名字存本机：键跟网页版一个前缀（xingyu.dice.names.*） */
+    val prefs = remember { ctx.getSharedPreferences("yihaozhan.dice", Context.MODE_PRIVATE) }
+    val game = remember {
+        DiceGame().apply {
+            nameA = prefs.getString("nameA", "玩家 A") ?: "玩家 A"
+            nameB = prefs.getString("nameB", "玩家 B") ?: "玩家 B"
+            nameAI = prefs.getString("nameAI", "AI") ?: "AI"
+            applyNames(nameA, otherName())
+        }
+    }
     val audio = remember { DiceAudio() }
     val tm = rememberTextMeasurer()
     var tick by remember { mutableLongStateOf(0L) }
@@ -1377,8 +1500,24 @@ fun DiceScreen(onBack: () -> Unit) {
 
         if (game.sheet == "bid") BidSheet(game, pal)
         if (game.sheet == "rules") RulesSheet(game, pal)
+        if (game.sheet == "names") NamesSheet(game, pal) { a, b ->
+            game.applyNames(a, b)
+            prefs.edit()
+                .putString("nameA", game.nameA)
+                .putString("nameB", game.nameB)
+                .putString("nameAI", game.nameAI)
+                .apply()
+            game.sheet = ""
+            game.touch()
+        }
         if (game.veilText.isNotEmpty()) Veil(game, pal)
     }
+}
+
+/** 比分条只有几十像素：名字超过 3 个字就硬切，不用省略号（省得整条抖） */
+private fun tagName(name: String): String {
+    val t = name.trim()
+    return if (t.length > 3) t.substring(0, 3) else t
 }
 
 @Composable
@@ -1405,22 +1544,45 @@ private fun TopBar(game: DiceGame, pal: XyPal, onBack: () -> Unit) {
                 fontWeight = FontWeight.SemiBold,
                 color = pal.dim
             )
-            if (game.mode == "free") {
-                Spacer(Modifier.width(38.dp))
-            } else {
-                Row(
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                /* 改名字 */
+                Box(
                     Modifier
-                        .clip(RoundedCornerShape(999.dp))
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(pal.rSm.dp))
                         .background(pal.glass)
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        .clickable { game.sheet = "names"; game.touch() },
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text(if (game.vs == "ai") "你" else "A", fontSize = 10.sp, color = pal.mute)
-                    Text("${game.players[0].score}", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = pal.text)
-                    Text(":", fontSize = 11.5.sp, color = pal.mute)
-                    Text("${game.players[1].score}", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = pal.text)
-                    Text(if (game.vs == "ai") "AI" else "B", fontSize = 10.sp, color = pal.mute)
+                    Icon(
+                        Icons.Rounded.Person, "改名字",
+                        tint = pal.dim, modifier = Modifier.size(18.dp)
+                    )
+                }
+                if (game.mode != "free") {
+                    Row(
+                        Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(pal.glass)
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            if (game.vs == "ai") "你" else tagName(game.players[0].name),
+                            fontSize = 10.sp, color = pal.mute, maxLines = 1
+                        )
+                        Text("${game.players[0].score}", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = pal.text)
+                        Text(":", fontSize = 11.5.sp, color = pal.mute)
+                        Text("${game.players[1].score}", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = pal.text)
+                        Text(
+                            if (game.vs == "ai") "AI" else tagName(game.players[1].name),
+                            fontSize = 10.sp, color = pal.mute, maxLines = 1
+                        )
+                    }
                 }
             }
         }
@@ -1685,12 +1847,7 @@ private fun footInfo(game: DiceGame): FootInfo {
         return FootInfo(
             head, big, if (game.bidN > 0) "grad" else "",
             listOf(
-                DBtn("叫点", !thinking, true) {
-                    game.bidSelN = if (game.bidN > 0) game.bidN else 1
-                    game.bidSelV = if (game.bidN > 0) game.bidV else 2
-                    game.sheet = "bid"
-                    game.touch()
-                },
+                DBtn("叫点", !thinking, true) { game.openBid() },
                 DBtn("开", canOpen, false) {
                     game.open()
                     game.touch()
@@ -1777,6 +1934,10 @@ private fun BigBtn(
 @Composable
 private fun BidSheet(game: DiceGame, pal: XyPal) {
     @Suppress("UNUSED_EXPRESSION") game.version
+    val legal = game.higherBid(game.bidSelN, game.bidSelV)
+    var canCall = false
+    for (n in 1..10) for (v in 1..6) if (game.higherBid(n, v)) canCall = true
+
     Box(Modifier.fillMaxSize()) {
         Box(
             Modifier
@@ -1797,128 +1958,397 @@ private fun BidSheet(game: DiceGame, pal: XyPal) {
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
                     ) {}
-                    .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 18.dp)
+                    .heightIn(max = 600.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("叫点", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = pal.text)
-                    Spacer(Modifier.weight(1f))
-                    Text(
-                        "关闭",
-                        fontSize = 12.sp,
-                        color = pal.dim,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(pal.rSm.dp))
-                            .background(pal.glass2)
-                            .clickable { game.sheet = ""; game.touch() }
-                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                /* 顶上那道小握把 */
+                Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
+                    Box(
+                        Modifier
+                            .size(width = 34.dp, height = 3.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(pal.outline)
                     )
                 }
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 18.dp)
+                ) {
+                    /* 标题：谁在叫 */
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("叫点", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = pal.text)
+                        Text(
+                            " · ${game.players[game.turn].name}",
+                            fontSize = 13.sp, color = pal.dim, maxLines = 1,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            "关闭",
+                            fontSize = 12.sp,
+                            color = pal.dim,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(pal.rSm.dp))
+                                .background(pal.glass2)
+                                .clickable { game.sheet = ""; game.touch() }
+                                .padding(horizontal = 14.dp, vertical = 6.dp)
+                        )
+                    }
 
-                Spacer(Modifier.height(14.dp))
-                Text("几个", fontSize = 11.sp, color = pal.mute)
-                Spacer(Modifier.height(8.dp))
-                for (row in 0..1) {
+                    Spacer(Modifier.height(12.dp))
+
+                    /* 上一口 */
                     Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(pal.glass)
+                            .padding(horizontal = 11.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        for (k in 0..4) {
-                            val n = row * 5 + k + 1
-                            NumChip(n.toString(), game.bidSelN == n, pal, Modifier.weight(1f)) {
-                                game.bidSelN = n
+                        Text(
+                            if (game.zhai) "斋" else "上一口",
+                            fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                            color = if (game.zhai) Color(0xFFE23A34) else pal.dim,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(pal.glass2)
+                                .padding(horizontal = 7.dp, vertical = 3.dp)
+                        )
+                        Spacer(Modifier.width(9.dp))
+                        Text(
+                            if (game.bidN > 0)
+                                "${game.players[game.bidBy].name} 叫了 ${game.bidN} 个 ${game.bidV}" +
+                                    (if (game.bidZhai) "（斋）" else "")
+                            else "还没人叫 · 你先开口",
+                            fontSize = 12.sp, color = pal.mute, maxLines = 1
+                        )
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+
+                    /* 几个 */
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("几个", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = pal.mute)
+                        Spacer(Modifier.width(6.dp))
+                        Text("两人一共 10 颗", fontSize = 10.sp, color = pal.mute)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    for (row in 0..1) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            for (k in 0..4) {
+                                val n = row * 5 + k + 1
+                                NumChip(
+                                    n.toString(), game.bidSelN == n,
+                                    enabled = !(game.bidN > 0 && n < game.bidN),
+                                    pal = pal, modifier = Modifier.weight(1f)
+                                ) {
+                                    game.bidSelN = n
+                                    /* 换到和上家一样的个数，点数自动提到能叫的最小值 */
+                                    if (game.bidN > 0 && n == game.bidN && game.bidSelV <= game.bidV) {
+                                        game.bidSelV = min(6, game.bidV + 1)
+                                    }
+                                    game.touch()
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+
+                    Spacer(Modifier.height(6.dp))
+
+                    /* 什么点 */
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("什么点", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = pal.mute)
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            if (game.zhai) "斋局，1 只算 1" else "1 点是万能",
+                            fontSize = 10.sp, color = pal.mute
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (v in 1..6) {
+                            DieChip(
+                                v, game.bidSelV == v,
+                                enabled = !(game.bidN > 0 && game.bidSelN == game.bidN && v <= game.bidV),
+                                pal = pal, modifier = Modifier.weight(1f)
+                            ) {
+                                game.bidSelV = v
                                 game.touch()
                             }
                         }
                     }
-                    Spacer(Modifier.height(6.dp))
-                }
 
-                Spacer(Modifier.height(8.dp))
-                Text("什么点", fontSize = 11.sp, color = pal.mute)
-                Spacer(Modifier.height(8.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (v in 1..6) {
-                        DieChip(v, game.bidSelV == v, pal, Modifier.weight(1f)) {
-                            game.bidSelV = v
-                            game.touch()
-                        }
+                    Spacer(Modifier.height(14.dp))
+
+                    /* 实时预览 */
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(pal.glass)
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "${game.bidSelN}",
+                            style = TextStyle(
+                                fontSize = 30.sp, fontWeight = FontWeight.ExtraBold,
+                                brush = pal.gradText(90f)
+                            )
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text("个", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = pal.dim)
+                        Spacer(Modifier.width(7.dp))
+                        MiniDieTile(game.bidSelV)
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            when {
+                                !canCall -> "已经叫到顶了，只能开"
+                                !legal -> "得比「${game.bidText()}」大"
+                                game.bidSelV == 1 && !game.zhai -> "叫 1 点 → 这局转斋"
+                                game.zhai -> "斋局：1 只算 1"
+                                else -> "1 点也算进 ${game.bidSelV} 里"
+                            },
+                            fontSize = 10.5.sp,
+                            color = when {
+                                !canCall || !legal || (game.bidSelV == 1 && !game.zhai) -> Color(0xFFE0912F)
+                                game.zhai -> pal.mute
+                                else -> pal.inkA3
+                            },
+                            textAlign = TextAlign.End,
+                            modifier = Modifier.widthIn(max = 150.dp)
+                        )
                     }
+
+                    Spacer(Modifier.height(14.dp))
+                    BigBtn(
+                        "就叫 ${game.bidSelN} 个 ${game.bidSelV}",
+                        main = true, enabled = legal, pal = pal,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { game.submitBid(game.bidSelN, game.bidSelV) }
                 }
-
-                Spacer(Modifier.height(12.dp))
-                val legal = game.higherBid(game.bidSelN, game.bidSelV)
-                Text(
-                    when {
-                        !legal && game.bidN > 0 -> "得比「${game.bidText()}」大：先加个数，个数一样就加点数"
-                        game.bidSelV == 1 && !game.zhai -> "叫 1 点这一局就转斋：1 不再万能"
-                        else -> "1 点是万能，算在 ${game.bidSelV} 里"
-                    },
-                    fontSize = 11.5.sp, color = pal.mute
-                )
-
-                Spacer(Modifier.height(14.dp))
-                BigBtn(
-                    "叫 ${game.bidSelN} 个 ${game.bidSelV}",
-                    main = true, enabled = legal, pal = pal,
-                    modifier = Modifier.fillMaxWidth()
-                ) { game.submitBid(game.bidSelN, game.bidSelV) }
             }
         }
     }
 }
 
 @Composable
-private fun NumChip(text: String, on: Boolean, pal: XyPal, modifier: Modifier, onClick: () -> Unit) {
+private fun NumChip(
+    text: String, on: Boolean, enabled: Boolean, pal: XyPal,
+    modifier: Modifier, onClick: () -> Unit
+) {
     val src = remember { MutableInteractionSource() }
     Box(
         modifier
-            .height(40.dp)
+            .height(44.dp)
             .pressScale(src)
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (on) pal.grad() else Brush.linearGradient(listOf(pal.glass, pal.glass)))
-            .clickable(interactionSource = src, indication = LocalIndication.current) { onClick() },
+            .clip(RoundedCornerShape(13.dp))
+            .background(
+                when {
+                    on -> pal.grad()
+                    else -> Brush.linearGradient(listOf(pal.glass, pal.glass))
+                }
+            )
+            .then(
+                if (enabled) Modifier.clickable(
+                    interactionSource = src, indication = LocalIndication.current
+                ) { onClick() } else Modifier
+            )
+            .graphicsLayer { alpha = if (enabled) 1f else 0.34f },
         contentAlignment = Alignment.Center
     ) {
         Text(
-            text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+            text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
             color = if (on) XY_INK else pal.text
         )
     }
 }
 
 @Composable
-private fun DieChip(v: Int, on: Boolean, pal: XyPal, modifier: Modifier, onClick: () -> Unit) {
+private fun DieChip(
+    v: Int, on: Boolean, enabled: Boolean, pal: XyPal,
+    modifier: Modifier, onClick: () -> Unit
+) {
     val src = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(15.dp)
     Box(
         modifier
-            .height(40.dp)
+            .height(56.dp)
             .pressScale(src)
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (on) pal.grad() else Brush.linearGradient(listOf(pal.glass, pal.glass)))
-            .clickable(interactionSource = src, indication = LocalIndication.current) { onClick() },
+            .clip(shape)
+            .background(
+                when {
+                    /* 选中的骰面卡不铺满渐变 —— 让它一直是颗白骰子，外面套一圈光 */
+                    on -> Brush.linearGradient(listOf(Color(0xFFFFFFFF), Color(0xFFEEF3FF)))
+                    else -> Brush.linearGradient(listOf(pal.glass, pal.glass))
+                }
+            )
+            .then(
+                if (on) Modifier.border(
+                    2.dp, Brush.linearGradient(listOf(pal.a1, pal.a2)), shape
+                ) else Modifier
+            )
+            .then(
+                if (enabled) Modifier.clickable(
+                    interactionSource = src, indication = LocalIndication.current
+                ) { onClick() } else Modifier
+            )
+            .graphicsLayer { alpha = if (enabled) 1f else 0.36f },
         contentAlignment = Alignment.Center
     ) {
-        MiniDie(v, if (on) XY_INK else pal.text, on)
+        MiniDie(v, if (on) Color(0xFF151A26) else pal.text)
+    }
+}
+
+/** 预览里那颗小骰子：做成一颗真的白骰子，跟桌上的呼应 */
+@Composable
+private fun MiniDieTile(v: Int) {
+    Box(
+        Modifier
+            .size(32.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Brush.linearGradient(listOf(Color(0xFFF8FAFF), Color(0xFFDFE6F4)))),
+        contentAlignment = Alignment.Center
+    ) {
+        MiniDie(v, if (v == 1 || v == 4) Color(0xFFC81824) else Color(0xFF151A26))
     }
 }
 
 @Composable
 private fun MiniDie(v: Int, color: Color, on: Boolean = false) {
-    /* 真骰子只有 1 点和 4 点是红的；选中态背景是亮渐变，红点得压深才看得清 */
+    /* 真骰子只有 1 点和 4 点是红的；选中态换成白骰子，红点保持在白底上的真红 */
     val red = v == 1 || v == 4
     val pipColor = when {
         !red -> color
-        on -> Color(0xFF3F0508)
+        on -> Color(0xFFC81824)
         else -> Color(0xFFD21F2B)
     }
-    Canvas(Modifier.size(20.dp)) {
+    Canvas(Modifier.size(if (on) 25.dp else 23.dp)) {
         val cell = size.minDimension * 0.30f
         /* 单点比别的点大一圈 */
-        val r = size.minDimension * (if (v == 1) 0.145f else 0.115f)
+        val r = size.minDimension * (if (v == 1) 0.155f else 0.12f)
         val cx = size.width / 2f
         val cy = size.height / 2f
         for (p in PIPS[(v - 1).coerceIn(0, 5)]) {
             drawCircle(pipColor, r, Offset(cx + p.second * cell, cy + p.first * cell))
+        }
+    }
+}
+
+/* ------------------------------------------------------------------ 改名字 */
+
+@Composable
+private fun NamesSheet(game: DiceGame, pal: XyPal, onSave: (String, String) -> Unit) {
+    @Suppress("UNUSED_EXPRESSION") game.version
+    var a by remember { mutableStateOf(game.players[0].name) }
+    var b by remember { mutableStateOf(if (game.vs == "ai") game.nameAI else game.nameB) }
+
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color(0x99000000))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { game.sheet = ""; game.touch() }
+        )
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(topStart = pal.rLg.dp, topEnd = pal.rLg.dp))
+                .background(pal.bgSoft)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {}
+                .padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 20.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("改名字", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = pal.text)
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "关闭", fontSize = 12.sp, color = pal.dim,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(pal.rSm.dp))
+                        .background(pal.glass2)
+                        .clickable { game.sheet = ""; game.touch() }
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                )
+            }
+
+            Spacer(Modifier.height(16.dp))
+            NameRow("你", a, { a = it }, "玩家 A", pal)
+            Spacer(Modifier.height(10.dp))
+            NameRow(
+                if (game.vs == "ai") "电脑" else "对手",
+                b, { b = it },
+                if (game.vs == "ai") "AI" else "玩家 B", pal
+            )
+
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "最多 $NAME_MAX 个字，记在这台设备上。名字会出现在骰盅下面、比分条和「把手机交给…」的提示里。",
+                fontSize = 10.5.sp, color = pal.mute
+            )
+
+            Spacer(Modifier.height(16.dp))
+            BigBtn("好了", main = true, enabled = true, pal = pal, modifier = Modifier.fillMaxWidth()) {
+                onSave(a, b)
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "恢复默认名字",
+                fontSize = 11.sp, color = pal.dim,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        a = "玩家 A"
+                        b = if (game.vs == "ai") "AI" else "玩家 B"
+                    }
+                    .padding(vertical = 4.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun NameRow(
+    key: String, value: String, onChange: (String) -> Unit,
+    placeholder: String, pal: XyPal
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            key, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold,
+            color = pal.dim, modifier = Modifier.width(48.dp)
+        )
+        Box(
+            Modifier
+                .weight(1f)
+                .height(46.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(pal.glass2)
+                .padding(horizontal = 14.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            if (value.isEmpty()) {
+                Text(placeholder, fontSize = 15.sp, color = pal.mute)
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = { if (it.length <= NAME_MAX) onChange(it) },
+                singleLine = true,
+                textStyle = TextStyle(
+                    fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = pal.text
+                ),
+                cursorBrush = SolidColor(pal.a1)
+            )
         }
     }
 }
