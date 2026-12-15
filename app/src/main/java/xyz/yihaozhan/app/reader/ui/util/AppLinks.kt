@@ -11,7 +11,7 @@ package xyz.yihaozhan.app.reader.ui.util
 object AppLinks {
 
     /** 官网。填成 `https://xxx.com` 这样的完整地址。 */
-    const val OFFICIAL_SITE = "http://yihaozhan.xyz/"
+    const val OFFICIAL_SITE = "http://yihaozhan.bond/"
 
     /** 开源仓库（GitHub）。填成 `https://github.com/xxx/yyy`。 */
     const val GITHUB_REPO = "https://github.com/Mackxin/yuewen"

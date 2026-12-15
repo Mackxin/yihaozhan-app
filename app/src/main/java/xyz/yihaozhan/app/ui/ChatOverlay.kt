@@ -490,7 +490,7 @@ private fun RoomPanel(
     val atLobby = room.isBlank() || room == ChatHub.LOBBY
 
     fun copyLink() {
-        val url = "https://yihaozhan.xyz/#/chat/" + room
+        val url = "http://yihaozhan.bond/#/chat/" + room
         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         cm?.setPrimaryClip(ClipData.newPlainText("聊天室链接", url))
         onCopied(if (atLobby) "大厅链接已复制" else "邀请链接已复制")

@@ -311,7 +311,7 @@ private fun isBatteryUrl(u: String): Boolean = u.contains("dianchipaodan.html")
 
 /** 「骑手跑单」的包名与下载地址（下载地址挂在站点上，跟 App 自己的 apk 一个目录） */
 private const val RIDER_PKG = "com.riderdesk.app"
-private const val RIDER_APK_URL = "http://yihaozhan.xyz/api/riderdesk.apk"
+private const val RIDER_APK_URL = "http://yihaozhan.bond/api/riderdesk.apk"
 
 /**
  * 打开「骑手跑单」：装了就直接调起，没装就开浏览器下载。
@@ -356,6 +356,10 @@ private fun postIdOf(u: String): String {
 private val OWN_BASES = listOf(
     "https://mackxin.github.io/xingyu",
     "http://mackxin.github.io/xingyu",
+    /* 2026-12-14 起 FTP 换绑到 .bond（.xyz 的 DNS 已撤，别再往那写） */
+    "http://yihaozhan.bond",
+    "http://www.yihaozhan.bond",
+    /* 老域名只留给「老数据里的历史链接」，不用于新内容 */
     "https://yihaozhan.xyz",
     "http://yihaozhan.xyz",
     "https://www.yihaozhan.xyz",

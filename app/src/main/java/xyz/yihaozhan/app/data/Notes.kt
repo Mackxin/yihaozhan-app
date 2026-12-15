@@ -308,6 +308,7 @@ class Notes private constructor(ctx: Context) {
         /** 站点在哪几个 origin 上跑过 —— App 里打开随手记时，笔记就存在其中一个下面 */
         private val ORIGINS = listOf(
             "https://mackxin.github.io/xingyu/",
+            "http://yihaozhan.bond/xingyu/",
             "http://yihaozhan.xyz/xingyu/"
         )
 

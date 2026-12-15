@@ -61,7 +61,7 @@ object Repo {
         private set
 
     /**
-     * 这一次供货那台机器上的「站点根目录」（`http://yihaozhan.xyz` / `https://mackxin.github.io/xingyu`）。
+     * 这一次供货那台机器上的「站点根目录」（`http://yihaozhan.bond` / `https://mackxin.github.io/xingyu`）。
      *
      * 用途只有一个：`api/app.json` 里的导航写死了 Pages 绝对地址，打开前要换成这台通的那台
      * （见 MainActivity 的 `retargetOwn`）。raw / jsDelivr 只是「文件仓库」，当网页打开是一坨纯文本，
