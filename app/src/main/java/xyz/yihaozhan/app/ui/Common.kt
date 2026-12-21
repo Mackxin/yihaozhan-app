@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -831,6 +832,99 @@ fun RemoteImg(
             )
             failed -> Text("图打不开", fontSize = 11.sp, color = pal.mute)
             else -> Text("加载中…", fontSize = 11.sp, color = pal.mute)
+        }
+    }
+}
+
+/**
+ * 裁切填充的小图（2.9.28：分享卡片缩略图 / 广告条图）。
+ * 跟 RemoteImg 的区别：固定宽高、ContentScale.Crop（铺满裁边），不是塞进方框留白。
+ * 加载走同一份 imgCache / loadBitmap；加载中先占位，加载失败写「图打不开」。
+ */
+@Composable
+fun CoverPhoto(
+    src: String,
+    width: Dp,
+    height: Dp,
+    modifier: Modifier = Modifier,
+    corner: Dp = 12.dp,
+    contentDescription: String = "图片"
+) {
+    val pal = LocalXyPal.current
+    var bmp by remember(src) { mutableStateOf(imgCache[src]) }
+    var failed by remember(src) { mutableStateOf(false) }
+    LaunchedEffect(src) {
+        if (src.isBlank() || imgCache.containsKey(src)) return@LaunchedEffect
+        val b = withContext(Dispatchers.IO) { loadBitmap(src) }
+        imgCache[src] = b
+        if (b == null) failed = true else bmp = b
+    }
+    Box(
+        modifier
+            .width(width)
+            .height(height)
+            .clip(RoundedCornerShape(corner))
+            .background(pal.glass2),
+        contentAlignment = Alignment.Center
+    ) {
+        val b = bmp
+        when {
+            b != null -> Image(
+                bitmap = b.asImageBitmap(),
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            failed -> Text("图打不开", fontSize = 10.sp, color = pal.mute)
+            else -> Box(Modifier.fillMaxSize())
+        }
+    }
+}
+
+/** 完整显示原比例的大图（2.9.28：分享缩略图 / 广告图点开后的放大层） */
+@Composable
+fun FitPhoto(
+    src: String,
+    width: Dp,
+    maxHeight: Dp,
+    modifier: Modifier = Modifier,
+    contentDescription: String = "图片"
+) {
+    val pal = LocalXyPal.current
+    var bmp by remember(src) { mutableStateOf(imgCache[src]) }
+    var failed by remember(src) { mutableStateOf(false) }
+    LaunchedEffect(src) {
+        if (src.isBlank() || imgCache.containsKey(src)) return@LaunchedEffect
+        val b = withContext(Dispatchers.IO) { loadBitmap(src) }
+        imgCache[src] = b
+        if (b == null) failed = true else bmp = b
+    }
+    val b = bmp
+    if (b != null) {
+        val ratio = b.height.toFloat() / b.width.toFloat()
+        var w = width.value
+        var h = w * ratio
+        if (h > maxHeight.value) {
+            h = maxHeight.value
+            w = h / ratio
+        }
+        Image(
+            bitmap = b.asImageBitmap(),
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Fit,
+            modifier = modifier
+                .size(w.dp, h.dp)
+                .clip(RoundedCornerShape(12.dp))
+        )
+    } else {
+        Box(
+            modifier
+                .size(width, width * 1.2f)
+                .clip(RoundedCornerShape(12.dp))
+                .background(pal.glass2),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(if (failed) "图打不开" else "加载中…", fontSize = 11.sp, color = pal.mute)
         }
     }
 }

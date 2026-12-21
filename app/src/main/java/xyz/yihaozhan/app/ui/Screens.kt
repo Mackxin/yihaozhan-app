@@ -82,6 +82,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import xyz.yihaozhan.app.data.AppPayload
+import xyz.yihaozhan.app.data.AdCfg
 import xyz.yihaozhan.app.data.Cat
 import xyz.yihaozhan.app.data.Local
 import xyz.yihaozhan.app.data.Prefs
@@ -95,6 +96,7 @@ import java.util.Date
 import java.util.Locale
 import android.widget.Toast
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.window.Dialog
 
 /* ============================ 分享 ============================ */
 
@@ -116,8 +118,11 @@ fun FeedScreen(
                     .lowercase().contains(query.trim().lowercase()))
         }
     }
-    val groups = remember(list) {
-        list.groupBy { it.date }.entries.sortedByDescending { it.key }
+    /* 置顶的单独排最前（跟网页端 .tl-group--pinned 一个意思），其余按日期分组 */
+    val pinned = remember(list) { list.filter { it.pin } }
+    val rest = remember(list) { list.filter { !it.pin } }
+    val groups = remember(rest) {
+        rest.groupBy { it.date }.entries.sortedByDescending { it.key }
     }
 
     /* 筛出来的是另一批条目，不回到顶部就会停在原来那个位置，
@@ -141,6 +146,10 @@ fun FeedScreen(
     /* 长按卡片弹出的操作菜单（对应站点那份右键菜单的触屏版） */
     val ctx = LocalContext.current
     var menuFor by remember { mutableStateOf<FeedItem?>(null) }
+    /* 2.9.28：卡片缩略图 / 广告图点开看大图（对应网页端 .xy-zoom） */
+    var zoomSrc by remember { mutableStateOf<String?>(null) }
+    val pal = LocalXyPal.current
+    val ad = data.ad
 
     Box(Modifier.fillMaxSize()) {
     LazyColumn(
@@ -164,6 +173,37 @@ fun FeedScreen(
                     }
                 }
             )
+        }
+        /* 顶部广告条（2.9.28）：后台「外观 → 广告」开了才有；图可以点开看大图 */
+        if (ad != null && ad.showable) {
+            item(key = "ad") {
+                AdBarCard(ad, onOpen = onOpen, onZoom = { if (ad.img.isNotBlank()) zoomSrc = ad.img })
+            }
+        }
+        /* 置顶的分享单独一组排最前（跟网页端 .tl-group--pinned 一个意思） */
+        if (pinned.isNotEmpty()) {
+            item(key = "pin-h") {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "📌 置顶", fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                        color = pal.inkA1
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "${pinned.size} 条", fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            items(pinned, key = { "pin-" + it.id + it.title }) { f ->
+                FeedCard(f, onOpen, onLongPress = { menuFor = f }, onZoom = { zoomSrc = it }) { t ->
+                    onPickTag(if (tag == t) "" else t)
+                }
+            }
+            item(key = "pin-gap") { Spacer(Modifier.height(4.dp)) }
         }
         /* 那年今日：同月同日、往年写的那些。只在「没筛标签、没搜词」时出现 ——
            正在找东西的时候顶上插一段回忆，反而碍事 */
@@ -189,7 +229,7 @@ fun FeedScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(start = 4.dp, top = 4.dp)
                     )
-                    FeedCard(f, onOpen, onLongPress = { menuFor = f }) { t ->
+                    FeedCard(f, onOpen, onLongPress = { menuFor = f }, onZoom = { zoomSrc = it }) { t ->
                         onPickTag(if (tag == t) "" else t)
                     }
                 }
@@ -210,7 +250,7 @@ fun FeedScreen(
                 }
                 items(items, key = { it.id + it.title }) { f ->
                     /* 卡片上的标签也能筛：看到「AI」想找同类，不用滚回顶上去点那颗胶囊 */
-                    FeedCard(f, onOpen, onLongPress = { menuFor = f }) { t ->
+                    FeedCard(f, onOpen, onLongPress = { menuFor = f }, onZoom = { zoomSrc = it }) { t ->
                         onPickTag(if (tag == t) "" else t)
                     }
                 }
@@ -240,6 +280,76 @@ fun FeedScreen(
             }
         )
     }
+
+    /* 图片放大层（2.9.28）：点空白 / 系统返回关闭 */
+    zoomSrc?.let { src ->
+        Dialog(onDismissRequest = { zoomSrc = null }) {
+            Column(
+                Modifier
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color.White)
+                    .padding(14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                FitPhoto(src = src, width = 280.dp, maxHeight = 460.dp, contentDescription = "大图")
+                Spacer(Modifier.height(8.dp))
+                Text("点空白处关闭", fontSize = 11.sp, color = Color(0xFF8C8C8C))
+            }
+        }
+    }
+}
+
+/* 分享页顶部广告条（2.9.28）：对应网页端 .adbar。
+   整条有链接就能点；图单独点能放大（跟网页端一样，不会误跳走）。 */
+@Composable
+private fun AdBarCard(ad: AdCfg, onOpen: (String) -> Unit, onZoom: () -> Unit) {
+    val pal = LocalXyPal.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(pal.rLg.dp))
+            .background(pal.glass)
+            .then(if (ad.link.isNotBlank()) Modifier.clickable { onOpen(ad.link) } else Modifier)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (ad.img.isNotBlank()) {
+            CoverPhoto(
+                src = ad.img,
+                width = 56.dp,
+                height = 76.dp,
+                contentDescription = ad.title.ifBlank { "广告图" },
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { onZoom() }
+            )
+            Spacer(Modifier.width(12.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(
+                ad.label, fontSize = 10.5.sp, fontWeight = FontWeight.Bold,
+                color = pal.inkA1
+            )
+            if (ad.title.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    ad.title, fontSize = 15.5.sp, fontWeight = FontWeight.Bold,
+                    lineHeight = 21.sp
+                )
+            }
+            if (ad.desc.isNotBlank()) {
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    ad.desc, fontSize = 12.5.sp, lineHeight = 19.sp,
+                    color = pal.dim, maxLines = 2, overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (ad.link.isNotBlank()) {
+            Spacer(Modifier.width(6.dp))
+            Text("去看看", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = pal.inkA1)
+        }
+    }
 }
 
 @Composable
@@ -247,8 +357,10 @@ private fun FeedCard(
     f: FeedItem,
     onOpen: (String) -> Unit,
     onLongPress: () -> Unit,
+    onZoom: (String) -> Unit,
     onTag: (String) -> Unit
 ) {
+    val pal = LocalXyPal.current
     /* 跟站点一样不铺底色：条目靠留白分开，标签胶囊直接浮在极光上 */
     CardBox(
         padding = PaddingValues(
@@ -262,6 +374,18 @@ private fun FeedCard(
         Row(verticalAlignment = Alignment.Top) {
             Text(f.icon.ifBlank { "•" }, fontSize = 18.sp, modifier = Modifier.padding(end = 10.dp))
             Column(Modifier.weight(1f)) {
+                /* 2.9.28：置顶小胶囊（网页端 .feed-card__pin） */
+                if (f.pin) {
+                    Text(
+                        "📌 置顶", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold,
+                        color = pal.inkA1,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(pal.glassHi)
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                    Spacer(Modifier.height(6.dp))
+                }
                 Text(f.title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, lineHeight = 23.sp)
                 if (f.desc.isNotBlank()) {
                     Spacer(Modifier.height(6.dp))
@@ -281,7 +405,20 @@ private fun FeedCard(
                     }
                 }
             }
-            if (f.url.isNotBlank()) {
+            /* 2.9.28：卡片缩略图（网页端 .feed-card__thumb 右 96 / 手机 76dp）；
+               点图只放大，不触发卡片跳转 */
+            if (f.img.isNotBlank()) {
+                Spacer(Modifier.width(12.dp))
+                CoverPhoto(
+                    src = f.img,
+                    width = 76.dp,
+                    height = 76.dp,
+                    contentDescription = f.title,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onZoom(f.img) }
+                )
+            } else if (f.url.isNotBlank()) {
                 Icon(
                     Icons.Rounded.ArrowOutward, null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,

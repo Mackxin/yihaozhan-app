@@ -42,7 +42,9 @@ data class AppPayload(
     val help: String = "",
     /* 站点的阅读偏好（后台「阅读体验」）：字号 / 行距 / 字体。
        只当**默认值**用 —— 用户在自己手机上改过就以本机设置为准 */
-    val read: ReadCfg? = null
+    val read: ReadCfg? = null,
+    /* 分享页顶部广告条（站点后台「广告」）：null = 老 json 没有，App 不画 */
+    val ad: AdCfg? = null
 ) {
     val isEmpty: Boolean get() = feed.isEmpty() && posts.isEmpty() && cats.isEmpty()
 }
@@ -133,6 +135,21 @@ data class HomeCfg(
     val hero: String = "",
     val heroFit: String = "contain"
 )
+
+/** 分享页顶部广告条：对应站点后台「外观 → 广告」那一份配置 */
+@Serializable
+data class AdCfg(
+    val on: Boolean = false,
+    val label: String = "广告",
+    val title: String = "",
+    val desc: String = "",
+    /* 图片地址：gen-app-json 已拼成完整网址（走主域） */
+    val img: String = "",
+    val link: String = ""
+) {
+    val showable: Boolean
+        get() = on && (img.isNotBlank() || title.isNotBlank() || desc.isNotBlank())
+}
 
 /** 站点的阅读偏好（网页端 `read` 那份配置的只读副本） */
 @Serializable
@@ -231,7 +248,10 @@ data class FeedItem(
     val title: String = "",
     val url: String = "",
     val desc: String = "",
-    val tags: List<String> = emptyList()
+    val tags: List<String> = emptyList(),
+    /* v225/226：卡片图片（完整网址）与置顶（缺字段 = 没有 / 没置顶） */
+    val img: String = "",
+    val pin: Boolean = false
 )
 
 @Serializable
