@@ -54,12 +54,17 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- 「分享到」能选到壹号栈：只收纯文字（含网址），图片视频一概不收 ——
-                 收了也没地方存，反而会让分享面板多出一个点了没反应的项 -->
+            <!-- 「分享到」能选到壹号栈：纯文字（含网址）+ App 3.0 起也收图片/文件流，
+                 图片会拷进 App 私有目录并收进「待整理」。视频暂不收，避免分享面板多出无意义的项 -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
             </intent-filter>
 
             <!-- 长按桌面图标的三个快捷方式（res/xml/shortcuts.xml） -->
@@ -107,6 +112,19 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_wide_info" />
+        </receiver>
+
+        <!-- App 3.0：桌面小组件「快捷记录」（待整理 / 待办 / 笔记一屏 + 一键记一条） -->
+        <receiver
+            android:name=".QuickWidget"
+            android:exported="false"
+            android:label="@string/widget_quick_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_quick_info" />
         </receiver>
 
         <!-- 桌面小组件：今日三站 + 待读数。exported=false —— 只接系统自己的更新广播 -->

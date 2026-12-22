@@ -63,10 +63,19 @@ import androidx.compose.ui.zIndex
 import xyz.yihaozhan.app.MainVm
 import xyz.yihaozhan.app.tabLabel
 import xyz.yihaozhan.app.data.Local
+import xyz.yihaozhan.app.data.Notes
 import xyz.yihaozhan.app.data.Prefs
 import xyz.yihaozhan.app.data.Repo
 import xyz.yihaozhan.app.data.ProbeResult
+import xyz.yihaozhan.app.data.SpaceBackup
+import xyz.yihaozhan.app.data.SpaceFiles
+import xyz.yihaozhan.app.data.SpaceStore
+import xyz.yihaozhan.app.data.SpaceSync
+import xyz.yihaozhan.app.data.Todos
 import xyz.yihaozhan.app.data.UpdateRepo
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
@@ -775,6 +784,54 @@ fun SettingsScreen(
                             enabled = local.recents.isNotEmpty()
                         ) { Text("清除", fontSize = 13.sp) }
                     }
+                }
+            }
+
+            /* ---------------- 私人空间（App 3.0） ----------------
+               随记 / 收集箱 / 摘录 / 笔记 / 待办统一镜像进 Room 的 space_items；
+               自动备份写 filesDir/space_backups（保留 5 份）；云同步接口预留、默认纯本地。 */
+            item { GroupTitle("私人空间 · 3.0") }
+            item {
+                val space = remember { SpaceStore.of(ctx) }
+                val notesRepo = remember { Notes.of(ctx) }
+                val todosRepo = remember { Todos.of(ctx) }
+                var backupTick by remember { mutableStateOf(0) }
+                val lastBackup = remember(backupTick) { SpaceBackup.lastAt(ctx) }
+                SettingCard {
+                    Text(
+                        "随记、收集箱、摘录、笔记、待办统一镜像进本地 Room 数据库（space_items），" +
+                            "只存这台手机、不联网、不上传。",
+                        fontSize = 11.5.sp, lineHeight = 18.sp,
+                        color = LocalXyPal.current.mute
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    InfoRow(
+                        "统一索引",
+                        "${space.active.size} 条 · 随记 ${space.count("idea")} / 收集 ${space.count("inbox")} / " +
+                            "笔记 ${space.count("note")} / 待办 ${space.count("todo")}"
+                    )
+                    InfoRow(
+                        "本机图片附件",
+                        SpaceFiles.count(ctx).toString() + " 个 · " +
+                            String.format(Locale.CHINA, "%.1f MB", SpaceFiles.totalBytes(ctx) / 1048576.0)
+                    )
+                    InfoRow(
+                        "立即备份",
+                        (if (lastBackup > 0)
+                            "上次 " + SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(lastBackup)) + " · "
+                        else "还没备份 · ") + "保留 5 份 →",
+                        onClick = {
+                            val f = SpaceBackup.backupNow(ctx, prefs, local, notesRepo, todosRepo, space, "manual")
+                            backupTick++
+                            Toast.makeText(
+                                ctx,
+                                if (f != null) "已备份：" + f.name + "（" + (f.length() / 1024).coerceAtLeast(1) + " KB）"
+                                else "备份失败，稍后再试",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    )
+                    InfoRow("云同步", SpaceSync.statusText())
                 }
             }
 

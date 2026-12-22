@@ -6,9 +6,13 @@
     <string name="sc_search">全站搜索</string>
     <string name="sc_idea">写随记</string>
     <string name="sc_later">稍后读</string>
+    <!-- App 3.0：快速记录（桌面快捷方式 + 快捷记录小组件） -->
+    <string name="sc_quick">快速记录</string>
 
     <!-- 桌面上「添加小组件」时看到的那句说明 -->
     <string name="widget_desc">今日三站 · 待读数</string>
+    <string name="widget_quick_label">快捷记录</string>
+    <string name="widget_quick_desc">待整理 / 待办 / 笔记一屏看，点一下立刻记一条</string>
 
 
     <!-- 阅闻（2.9.9 搬入）：稍后读与桌面小组件文案 -->

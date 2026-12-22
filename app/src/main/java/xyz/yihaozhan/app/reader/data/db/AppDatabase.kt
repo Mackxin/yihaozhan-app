@@ -7,10 +7,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import xyz.yihaozhan.app.reader.data.model.Article
 import xyz.yihaozhan.app.reader.data.model.Note
 
-@Database(entities = [Article::class, Note::class], version = 6, exportSchema = false)
+@Database(entities = [Article::class, Note::class, SpaceRow::class], version = 7, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun articleDao(): ArticleDao
     abstract fun noteDao(): NoteDao
+    abstract fun spaceDao(): SpaceDao
 
     companion object {
         /** v1 → v2：新增 folder（收藏夹）与 readAt（阅读历史时间戳）两个字段，保留旧数据。 */
@@ -79,6 +80,33 @@ abstract class AppDatabase : RoomDatabase() {
         val MIGRATION_5_6 = object : Migration(5, 6) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE articles ADD COLUMN queuedAt INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        /**
+         * v6 → v7（App 3.0）：新增 `space_items` 表（本地私人数据统一仓库）。
+         *
+         * 逐列对照 [SpaceRow]：id TEXT NOT NULL（主键）、type/title/content/tags TEXT NOT NULL、
+         * createdAt/updatedAt/deletedAt INTEGER NOT NULL（Long）、version INTEGER NOT NULL（Int）、extra TEXT NOT NULL。
+         * 全是 NOT NULL 且实体没声明默认值，所以 SQL 里也不写 DEFAULT —— 跟 Room 生成的表结构一字不差。
+         * 只建新表不动 articles / notes，收藏和笔记原样保留。
+         */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `space_items` (" +
+                            "`id` TEXT NOT NULL, " +
+                            "`type` TEXT NOT NULL, " +
+                            "`title` TEXT NOT NULL, " +
+                            "`content` TEXT NOT NULL, " +
+                            "`tags` TEXT NOT NULL, " +
+                            "`createdAt` INTEGER NOT NULL, " +
+                            "`updatedAt` INTEGER NOT NULL, " +
+                            "`deletedAt` INTEGER NOT NULL, " +
+                            "`version` INTEGER NOT NULL, " +
+                            "`extra` TEXT NOT NULL, " +
+                            "PRIMARY KEY(`id`))"
+                )
             }
         }
     }

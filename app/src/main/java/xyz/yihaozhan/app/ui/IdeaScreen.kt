@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,6 +60,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
@@ -608,12 +611,35 @@ private fun InboxCard(
                 HairLine()
             }
             Spacer(Modifier.height(8.dp))
+            /* App 3.0：分享进来的图片/文件 —— 本地路径有图就画一张缩略图（限制高度，长图不占满屏） */
+            if (one.img.isNotBlank()) {
+                val bmp = remember(one.img) {
+                    runCatching {
+                        val opt = android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 }
+                        android.graphics.BitmapFactory.decodeFile(one.img, opt)
+                    }.getOrNull()
+                }
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = "分享的图片",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(120.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                    )
+                } else {
+                    Text("📎 本机附件：" + one.img.substringAfterLast('/'), fontSize = 11.5.sp, color = pal.mute)
+                }
+                Spacer(Modifier.height(8.dp))
+            }
             Text(
                 one.text,
                 fontSize = 13.5.sp,
                 lineHeight = 22.sp,
                 color = pal.text,
-                maxLines = 3,
+                maxLines = if (one.img.isNotBlank()) 2 else 3,
                 overflow = TextOverflow.Ellipsis,
                 /* 带网址的点正文直接打开那一页；没网址就只是一段字 */
                 modifier = if (one.url.isNotBlank()) {

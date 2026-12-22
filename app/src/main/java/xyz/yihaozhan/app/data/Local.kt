@@ -49,7 +49,9 @@ data class InboxItem(
     val text: String = "",
     /** 从原文里抽出来的第一个网址；纯文字分享时为空 */
     val url: String = "",
-    val ts: Long = 0L
+    val ts: Long = 0L,
+    /** App 3.0：分享进来的图片/文件在本机的绝对路径（filesDir/space_files/…）；纯文字为空 */
+    val img: String = ""
 )
 
 /** 阅读页存下来的一段话 */
@@ -412,14 +414,15 @@ class Local private constructor(ctx: Context) {
     var inbox: List<InboxItem> by mutableStateOf(readInbox())
         private set
 
-    fun addInbox(text: String): Boolean {
+    fun addInbox(text: String, img: String = ""): Boolean {
         val t = text.trim()
-        if (t.isEmpty()) return false
+        if (t.isEmpty() && img.isBlank()) return false
         val one = InboxItem(
-            id = "b-" + System.currentTimeMillis().toString(36),
-            text = t,
+            id = "b-" + System.currentTimeMillis().toString(36) + "-" + (100..999).random(),
+            text = t.ifBlank { "🖼 分享的图片" },
             url = urlIn(t),
-            ts = System.currentTimeMillis()
+            ts = System.currentTimeMillis(),
+            img = img
         )
         inbox = listOf(one) + inbox
         saveInbox()
@@ -519,7 +522,7 @@ class Local private constructor(ctx: Context) {
         o.put("inbox", JSONArray().also { a ->
             inbox.forEach { b ->
                 a.put(JSONObject().put("id", b.id).put("text", b.text)
-                    .put("url", b.url).put("ts", b.ts))
+                    .put("url", b.url).put("ts", b.ts).put("img", b.img))
             }
         })
         o.put("prefs", JSONObject(prefs.exportMap()))
@@ -633,7 +636,7 @@ class Local private constructor(ctx: Context) {
                 val t = j.optString("text").trim()
                 if (t.isEmpty() || out.any { it.text.trim() == t }) continue
                 out.add(InboxItem(j.optString("id").ifBlank { "b-" + System.currentTimeMillis().toString(36) + i },
-                    t, j.optString("url"), j.optLong("ts", 0L)))
+                    t, j.optString("url"), j.optLong("ts", 0L), j.optString("img")))
                 added++
             }
             inbox = out

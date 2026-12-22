@@ -104,7 +104,9 @@ class YiApp : Application(), ImageLoaderFactory {
                     AppDatabase.MIGRATION_4_5,
                     // ⚠️ 新增迁移一定要加进这个列表：只写不注册的表现是「升级后一打开就崩」，
                     // 本地重装时库是新建的，根本复现不出来。
-                    AppDatabase.MIGRATION_5_6
+                    AppDatabase.MIGRATION_5_6,
+                    // App 3.0：space_items 统一私人数据表
+                    AppDatabase.MIGRATION_6_7
                 )
                 // 只在「装旧版覆盖新版」这种无解场景下降级重建；
                 // 升级方向迁移失败要正常抛异常 —— 宁可报错，也不能把收藏和笔记悄悄清空。

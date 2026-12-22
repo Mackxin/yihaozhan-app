@@ -54,6 +54,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -70,8 +71,11 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import xyz.yihaozhan.app.data.AppPayload
 import xyz.yihaozhan.app.data.Cat
+import xyz.yihaozhan.app.data.Local
+import xyz.yihaozhan.app.data.Notes
 import xyz.yihaozhan.app.data.Post
 import xyz.yihaozhan.app.data.Py
+import xyz.yihaozhan.app.data.Todos
 
 /* ============================ 全站搜索 ============================ */
 
@@ -109,9 +113,15 @@ fun SearchOverlay(
     onOpenUrl: (String) -> Unit,
     onOpenPost: (Post) -> Unit,
     onCategory: (Cat) -> Unit,
-    onTab: (Int) -> Unit
+    onTab: (Int) -> Unit,
+    /* App 3.0：本地私人数据（随记 / 收集箱 / 笔记 / 待办）命中后跳转，kind = idea / note / todo */
+    onOpenLocal: (String) -> Unit = {}
 ) {
     val pal = LocalXyPal.current
+    val ctx = LocalContext.current
+    val localRepo = remember { Local.of(ctx) }
+    val noteRepo = remember { Notes.of(ctx) }
+    val todoRepo = remember { Todos.of(ctx) }
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = remember { FocusRequester() }
 
@@ -195,7 +205,10 @@ fun SearchOverlay(
                 }
 
                 val groups = remember(query, data) {
-                    buildGroups(data, query, onOpenUrl, onOpenPost, onCategory, onTab, onClose)
+                    buildGroups(
+                        data, query, onOpenUrl, onOpenPost, onCategory, onTab, onClose,
+                        localRepo, noteRepo, todoRepo, onOpenLocal
+                    )
                 }
 
                 if (query.isBlank()) {
@@ -211,7 +224,7 @@ fun SearchOverlay(
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "站点、分类、分享、文章，一次全搜到。",
+                            "站点、分类、分享、文章，还有本机的随记、笔记、待办，一次全搜到。",
                             fontSize = 12.5.sp, color = pal.mute
                         )
                     }
@@ -342,13 +355,46 @@ private fun buildGroups(
     onOpenPost: (Post) -> Unit,
     onCategory: (Cat) -> Unit,
     onTab: (Int) -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    local: Local,
+    notes: Notes,
+    todos: Todos,
+    onOpenLocal: (String) -> Unit
 ): List<HitGroup> {
     val n = q.trim().lowercase()
     if (n.isEmpty()) return emptyList()
     fun has(s: String) = s.lowercase().contains(n)
+    fun firstLine(s: String) =
+        s.trim().lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty().take(60)
 
     val out = mutableListOf<HitGroup>()
+
+    /* App 3.0：本地私人数据 —— 只在本机，按拼音首字母 / 子串（Py.hit）匹配，每类最多 2 条，总共 6 条 */
+    val localHits = mutableListOf<Hit>()
+    local.ideas.filter { Py.hit(n, it.text) }.take(2).forEach { i ->
+        localHits += Hit("随记", "💡", firstLine(i.text), "本机 · 灵感随记") {
+            onClose(); onOpenLocal("idea")
+        }
+    }
+    local.inbox.filter { Py.hit(n, it.text, it.url) }.take(2).forEach { b ->
+        localHits += Hit("收集", "📥", firstLine(b.text), "本机 · 待整理") {
+            onClose(); onOpenLocal("idea")
+        }
+    }
+    notes.active.filter { Py.hit(n, it.title, it.content + " " + it.tags.joinToString(" ")) }
+        .take(2).forEach { nt ->
+            localHits += Hit("笔记", "📝", nt.title.ifBlank { "未命名笔记" }, "本机 · 随手记") {
+                onClose(); onOpenLocal("note")
+            }
+        }
+    todos.items.filter { Py.hit(n, it.text, it.due) }.take(2).forEach { t ->
+        localHits += Hit("待办", "✅", t.text, if (t.done) "本机 · 已完成" else "本机 · 未完成") {
+            onClose(); onOpenLocal("todo")
+        }
+    }
+    if (localHits.isNotEmpty()) {
+        out += HitGroup("本地 · 私人数据", localHits.take(6))
+    }
 
     /* 一组装完就完了：超出条数时自动挂一条「看全部 N 个」，点过去就是那一页带着同一个关键词 */
     fun add(title: String, unit: String, total: Int, tab: Int, hits: List<Hit>) {

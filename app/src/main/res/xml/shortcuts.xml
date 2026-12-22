@@ -3,7 +3,7 @@
   长按桌面图标弹出的快捷方式（Android 7.1+）。
 
   走的是「同一个 Activity + intent 里塞一个 page」：值在 MainActivity.takeIntent() 里读，
-  只认 search / idea / later 三个，认不出来就正常启动。
+  只认 search / idea / later / quick 四个，认不出来就正常启动。
   targetPackage / targetClass 得写死（这里是资源文件，${applicationId} 那种占位符不会展开）。
 -->
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
@@ -47,6 +47,21 @@
             android:targetPackage="xyz.yihaozhan.app"
             android:targetClass="xyz.yihaozhan.app.MainActivity">
             <extra android:name="page" android:value="later" />
+        </intent>
+    </shortcut>
+
+    <!-- App 3.0：快速记录（弹输入框，一键存收集箱 / 随记 / 待办） -->
+    <shortcut
+        android:shortcutId="quick"
+        android:enabled="true"
+        android:icon="@drawable/ic_sc_idea"
+        android:shortcutShortLabel="@string/sc_quick"
+        android:shortcutLongLabel="@string/sc_quick">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="xyz.yihaozhan.app"
+            android:targetClass="xyz.yihaozhan.app.MainActivity">
+            <extra android:name="page" android:value="quick" />
         </intent>
     </shortcut>
 

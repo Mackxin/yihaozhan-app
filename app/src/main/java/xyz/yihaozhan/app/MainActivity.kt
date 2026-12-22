@@ -1,6 +1,8 @@
 package xyz.yihaozhan.app
 
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -59,6 +61,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -84,6 +87,10 @@ import xyz.yihaozhan.app.data.MusicPlay
 import xyz.yihaozhan.app.data.Notes
 import xyz.yihaozhan.app.data.Prefs
 import xyz.yihaozhan.app.data.Repo
+import xyz.yihaozhan.app.data.SpaceBackup
+import xyz.yihaozhan.app.data.SpaceFiles
+import xyz.yihaozhan.app.data.SpaceStore
+import xyz.yihaozhan.app.data.Todos
 import xyz.yihaozhan.app.data.UpdateRepo
 import xyz.yihaozhan.app.chat.ChatHub
 import xyz.yihaozhan.app.ui.AboutScreen
@@ -111,6 +118,7 @@ import xyz.yihaozhan.app.ui.PregnancyScreen
 import xyz.yihaozhan.app.ui.DiceScreen
 import xyz.yihaozhan.app.ui.SmokeScreen
 import xyz.yihaozhan.app.ui.PullRefresh
+import xyz.yihaozhan.app.ui.QuickCaptureDialog
 import xyz.yihaozhan.app.ui.SearchOverlay
 import xyz.yihaozhan.app.ui.TopBar
 import xyz.yihaozhan.app.ui.TopFilter
@@ -191,9 +199,28 @@ class MainActivity : ComponentActivity() {
 
         if (i.action == Intent.ACTION_SEND) {
             val text = i.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+            val type = i.type.orEmpty()
+            /* App 3.0：带图片/文件流的分享（EXTRA_STREAM）。Android 13 起读 Parcelable 要带类型 */
+            @Suppress("DEPRECATION")
+            val stream: Uri? = if (Build.VERSION.SDK_INT >= 33) {
+                i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                i.getParcelableExtra(Intent.EXTRA_STREAM)
+            }
             i.action = null
+            i.removeExtra(Intent.EXTRA_STREAM)
             setIntent(i)
-            if (text.isNotEmpty() && Local.of(this).addInbox(text)) {
+            val local = Local.of(this)
+            if (stream != null && !type.startsWith("text/")) {
+                /* 图片/文件流 → 拷进私有目录 filesDir/space_files，再收进「待整理」 */
+                val path = SpaceFiles.saveUri(this, stream, type)
+                if (path != null && local.addInbox(text, img = path)) {
+                    Toast.makeText(this, "已收进「待整理」（图片已存本机）", Toast.LENGTH_SHORT).show()
+                    hook.value = BootAction("idea")
+                } else {
+                    Toast.makeText(this, "这个文件没读进来，换个方式再试一次", Toast.LENGTH_SHORT).show()
+                }
+            } else if (text.isNotEmpty() && local.addInbox(text)) {
                 Toast.makeText(this, "已收进「待整理」", Toast.LENGTH_SHORT).show()
                 hook.value = BootAction("idea")
             }
@@ -459,6 +486,8 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
     var smokeOpen by rememberSaveable { mutableStateOf(false) }
     /* 摇骰子（2.9.24）：站点那个工具页的 Compose 原生版 */
     var diceOpen by rememberSaveable { mutableStateOf(false) }
+    /* App 3.0：快速记录弹窗（长按图标「快速记录」/ 快捷记录小组件 / page=quick） */
+    var quickOpen by rememberSaveable { mutableStateOf(false) }
 
     /* 2.9.15：聊天室不再是「跳到网页」，改成内置浮窗 ——
        点顶栏那颗气泡，右下角浮出来，翻页也不消失（连接不断）。
@@ -469,7 +498,22 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
     LaunchedEffect(Unit) { ChatHub.loadName(context) }
 
     val notes = remember { Notes.of(context) }
+    val todos = remember { Todos.of(context) }
+    val space = remember { SpaceStore.of(context) }
     LaunchedEffect(Unit) { notes.migrateFromWeb(context) }
+
+    /* App 3.0：私人数据统一镜像 —— 随记 / 收集箱 / 摘录 / 笔记 / 待办 一有变化就写进 Room `space_items` */
+    LaunchedEffect(Unit) {
+        space.ensureLoaded()
+        snapshotFlow {
+            listOf(local.ideas, local.inbox, local.extracts, notes.notes, todos.items)
+        }.collect { space.syncFrom(local, notes, todos) }
+    }
+    /* App 3.0：自动备份（12 小时一次，写 filesDir/space_backups，保留最近 5 份） */
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(1500)
+        runCatching { SpaceBackup.maybeAuto(context, prefs, local, notes, todos, space) }
+    }
 
     /*
      * 回到前台时对一次内容。
@@ -710,6 +754,7 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
         savedOpen = false
         smokeOpen = false
         diceOpen = false
+        quickOpen = false
         if (!keepQuery) query = ""
         picker = PICK_NONE
         val i = visible.indexOf(id)
@@ -800,6 +845,12 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                 webUrl = null
                 diceOpen = true
             }
+            /* App 3.0：快速记录（快捷方式 / 快捷记录小组件） */
+            "quick" -> {
+                openPost = null
+                webUrl = null
+                quickOpen = true
+            }
         }
     }
 
@@ -807,7 +858,7 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
        2.6 修：灵感随记、足迹、关于这三个内置页以前没进这个判断，
        按返回直接把 App 干掉（用户报的就是灵感随记那个）。 */
     BackHandler(
-        enabled = webUrl != null || openPost != null || ideaOpen || aboutOpen || footOpen ||
+        enabled = webUrl != null || openPost != null || quickOpen || ideaOpen || aboutOpen || footOpen ||
             helpOpen || logOpen || tagOpen.isNotBlank() || exOpen || checkOpen || musicOpen ||
             noteOpen || todoOpen || pregOpen || smokeOpen || diceOpen || savedOpen || curId == TAB_READER
     ) {
@@ -815,9 +866,10 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
             /* 阅闻页：返回键先回站点首页，不直接退 App ——
                （阅闻自己的子页（设置 / 闻件 里的分栏）由 MainScreen 内部的 BackHandler
                先逐级退回它自己的首页，退到首页后才轮到这一条） */
-            webUrl == null && openPost == null && !ideaOpen && !aboutOpen && !footOpen &&
+            webUrl == null && openPost == null && !quickOpen && !ideaOpen && !aboutOpen && !footOpen &&
                 !helpOpen && !logOpen && !exOpen && !checkOpen && !musicOpen &&
                 !noteOpen && !todoOpen && !pregOpen && !smokeOpen && !diceOpen && !savedOpen && curId == TAB_READER -> goTab(0)
+            quickOpen -> quickOpen = false
             webUrl != null -> webUrl = null
             ideaOpen -> ideaOpen = false
             aboutOpen -> aboutOpen = false
@@ -1346,8 +1398,29 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                     }
                     searchOpen = false
                     jump(id, true)
+                },
+                /* App 3.0：本地私人数据命中后跳到对应内置页 */
+                onOpenLocal = { kind ->
+                    query = ""
+                    searchOpen = false
+                    focus.clearFocus()
+                    keyboard?.hide()
+                    webUrl = null
+                    openPost = null
+                    ideaOpen = false
+                    savedOpen = false
+                    when (kind) {
+                        "note" -> noteOpen = true
+                        "todo" -> todoOpen = true
+                        else -> ideaOpen = true
+                    }
                 }
             )
+        }
+
+        /* App 3.0：快速记录弹窗（全局盖在最上面） */
+        if (quickOpen) {
+            QuickCaptureDialog(onClose = { quickOpen = false })
         }
 
         /* 底部筛选面板：分类 / 标签，三处共用 */
