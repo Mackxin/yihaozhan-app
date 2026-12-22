@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Refresh
@@ -51,6 +52,7 @@ import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -58,6 +60,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -96,6 +99,9 @@ fun TopBar(
     /* 2.9.18：足迹入口 —— 紧挨聊天室右边，跟网页端 #footBtn 同一位置
        （小宝 2026-12-07：「足迹的入口放在聊天室的旁边」）。 */
     onFoot: () -> Unit = {},
+    /* 2.9.30：空间入口 —— 紧挨足迹右边，跟网页端 #spaceBtn 同一位置（四格工作台图标）。
+       后台「顶栏显示 → 我的空间」可关。 */
+    onSpace: () -> Unit = {},
     onOpenSearch: () -> Unit,
     filter: TopFilter? = null,
     /* 2.9.5：下拉刷新改成搜索框右侧一颗**显式按钮**（小宝 2026-11-28：
@@ -106,10 +112,16 @@ fun TopBar(
     /* 刷新结果那句「已是最新 / 连不上」现在由页面顶部的胶囊统一提示（MainActivity 的 tip），
        这里只留参数不动，免得调用方还要跟着改 */
     refreshTip: String = "",
-    /* 后台「站点信息 → 顶栏显示」那六个开关；缺省全开 */
+    /* 后台「站点信息 → 顶栏显示」那组开关；缺省全开 */
     top: TopCfg = TopCfg()
 ) {
     val pal = LocalXyPal.current
+    /* 2.9.30：右边现在是六颗键（聊天室 / 足迹 / 空间 / 刷新 / 稍后读 / 主题）。
+       38dp × 6 会把 360dp 的机器挤出屏幕，跟网页端手机断点一个规格收到 34dp（≤350dp 再收 31dp） */
+    val screenW = LocalConfiguration.current.screenWidthDp
+    val tiny = screenW <= 350
+    val keyDp = if (tiny) 31.dp else 34.dp
+    val keyGap = if (tiny) 3.dp else 5.dp
     /* 六块全关就整块不画 —— 留一个空玻璃壳当「装饰」比没有更怪。
        留 8dp 顶隙，免得页面标题直接贴住状态栏 */
     if (!top.brandRowVisible && !top.searchRowVisible) {
@@ -150,9 +162,9 @@ fun TopBar(
                 ) {
                     Text(
                         siteName,
-                        fontSize = 16.5.sp,
+                        fontSize = if (tiny) 15.5.sp else 16.5.sp,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.06.em,
+                        letterSpacing = if (tiny) 0.03.em else 0.06.em,
                         color = pal.text,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -170,22 +182,34 @@ fun TopBar(
                    ⚠️ 尺寸必须跟 [TopAction] 一致（38dp / 圆角 12 / 图标 18），
                    早先它是贴着搜索条的 40dp，混排会看出高低差。 */
                 /* 2.9.14：聊天室（最左那颗）—— 网页端顶栏同一位置，点开是站点 #/chat。 */
-                TopAction(icon = Icons.Rounded.ChatBubbleOutline) { onChat() }
-                Spacer(Modifier.width(8.dp))
+                if (top.chat) {
+                    TopAction(icon = Icons.Rounded.ChatBubbleOutline, size = keyDp) { onChat() }
+                    Spacer(Modifier.width(keyGap))
+                }
                 /* 2.9.18：足迹（#/insight）—— 聊天室右边，跟网页端那一排同一个顺序。
                    它以前只是链接行里第 5 条胶囊（👣 足迹），五条一均分只剩省略号。 */
-                FootAction { onFoot() }
-                Spacer(Modifier.width(8.dp))
-                RefreshAction(refreshing, onRefresh)
+                if (top.foot) {
+                    FootAction(boxSize = keyDp) { onFoot() }
+                    Spacer(Modifier.width(keyGap))
+                }
+                /* 2.9.30：空间（四格工作台）—— 网页端 #spaceBtn 同一个位置，点开底部「空间」页签 */
+                if (top.space) {
+                    TopAction(icon = Icons.Rounded.GridView, size = keyDp) { onSpace() }
+                    Spacer(Modifier.width(keyGap))
+                }
+                if (top.refresh) {
+                    RefreshAction(refreshing, onRefresh, size = keyDp)
+                }
                 if (top.saved) {
-                    Spacer(Modifier.width(8.dp))
-                    TopAction(icon = Icons.Rounded.Schedule) { onSaved() }
+                    Spacer(Modifier.width(keyGap))
+                    TopAction(icon = Icons.Rounded.Schedule, size = keyDp) { onSaved() }
                 }
                 if (top.theme) {
-                    Spacer(Modifier.width(8.dp))
-                    TopAction(icon = if (dark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode) {
-                        onTheme()
-                    }
+                    Spacer(Modifier.width(keyGap))
+                    TopAction(
+                        icon = if (dark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                        size = keyDp
+                    ) { onTheme() }
                 }
             }
             }
@@ -217,12 +241,13 @@ fun TopBar(
 private fun TopAction(
     icon: ImageVector? = null,
     emoji: String? = null,
+    size: Dp = 34.dp,
     onClick: () -> Unit
 ) {
     val pal = LocalXyPal.current
     Box(
         Modifier
-            .size(38.dp)
+            .size(size)
             .clip(RoundedCornerShape(12.dp))
             .background(pal.glassHi)
             .clickable(
@@ -250,11 +275,11 @@ private fun TopAction(
  *  再留着就会跟收藏、主题那两颗差 2dp，一排看过去明显不齐。）
  */
 @Composable
-private fun RefreshAction(refreshing: Boolean, onClick: () -> Unit) {
+private fun RefreshAction(refreshing: Boolean, onClick: () -> Unit, size: Dp = 34.dp) {
     val pal = LocalXyPal.current
     Box(
         Modifier
-            .size(38.dp)
+            .size(size)
             .clip(RoundedCornerShape(12.dp))
             .background(pal.glassHi)
             .clickable(
@@ -382,12 +407,12 @@ private val FOOT_TOES = listOf(Triple(8.6f, 4.6f, 1.05f), Triple(12f, 3.8f, 1.05
 
 /** 顶栏那颗足迹键：38dp 方键、跟 [TopAction] 同规格，图标是自绘的线稿 */
 @Composable
-private fun FootAction(onClick: () -> Unit) {
+private fun FootAction(boxSize: Dp = 34.dp, onClick: () -> Unit) {
     val pal = LocalXyPal.current
     val sole = remember { PathParser().parsePathString(FOOT_SOLE).toPath() }
     Box(
         Modifier
-            .size(38.dp)
+            .size(boxSize)
             .clip(RoundedCornerShape(12.dp))
             .background(pal.glassHi)
             /* 自绘的图形没有文字，读屏（TalkBack）需要一句名字 */

@@ -395,12 +395,12 @@ class Prefs private constructor(ctx: Context) {
         /** 最大 tab 下标。加新页签时只改这里 + MainActivity 的 TABS。
             2.6 把「足迹」从页签挪成内置页，最大值回到 5 ——
             老设置里存的 6 会被 `filter { it in 0..LAST_TAB }` 自然丢掉，不用另写迁移 */
-        const val LAST_TAB = 5
+        const val LAST_TAB = 6
 
         /** 「设置」页签的下标 —— 常驻，不许隐藏 */
         const val SETTINGS_TAB = 4
 
-        private const val DEFAULT_ORDER = "0,1,2,3,4,5"
+        private const val DEFAULT_ORDER = "0,1,2,3,4,5,6"
 
         /** 首页板块：key to 名字。顺序就是默认顺序；设置页「首页板块」直接照这个画 */
         val HOME_BLOCKS: List<Pair<String, String>> = listOf(

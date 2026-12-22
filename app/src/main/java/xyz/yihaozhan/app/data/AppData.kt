@@ -188,10 +188,18 @@ data class TopCfg(
     val search: Boolean = true,
     val filter: Boolean = true,
     val saved: Boolean = true,
-    val theme: Boolean = true
+    val theme: Boolean = true,
+    /* App 2.9.30：后台「顶栏显示」原来只管品牌 / 入口 / 搜索 / 筛选 / 稍后读 / 主题，
+       聊天室 / 足迹 / 空间 / 刷新这四颗在 App 里一直画死。现在一起透传过来，
+       老 json 缺字段默认 true，跟以前一样 */
+    val chat: Boolean = true,
+    val foot: Boolean = true,
+    val space: Boolean = true,
+    val refresh: Boolean = true
 ) {
-    /** 品牌行整条都没东西可画时（品牌、入口、稍后读、主题全关），这行直接不占高度 */
-    val brandRowVisible: Boolean get() = brand || links || saved || theme
+    /** 品牌行整条都没东西可画时（品牌、入口、四颗动作键、稍后读、主题全关），这行直接不占高度 */
+    val brandRowVisible: Boolean
+        get() = brand || links || saved || theme || chat || foot || space || refresh
     /** 搜索行同理（搜索条 + 筛选胶囊都关了就不留空档） */
     val searchRowVisible: Boolean get() = search || filter
 }

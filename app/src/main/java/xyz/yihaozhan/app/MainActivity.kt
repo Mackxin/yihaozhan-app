@@ -106,6 +106,8 @@ import xyz.yihaozhan.app.ui.FootprintScreen
 import xyz.yihaozhan.app.ui.HelpScreen
 import xyz.yihaozhan.app.ui.HomeScreen
 import xyz.yihaozhan.app.ui.IdeaScreen
+import xyz.yihaozhan.app.ui.NewsScreen
+import xyz.yihaozhan.app.ui.SpaceScreen
 import xyz.yihaozhan.app.ui.LinksScreen
 import xyz.yihaozhan.app.ui.LocalXyPal
 import xyz.yihaozhan.app.ui.MusicScreen
@@ -283,6 +285,14 @@ private fun isTodoUrl(u: String): Boolean = u.contains("#/todo")
  */
 private fun isIdeaUrl(u: String): Boolean = u.contains("#/idea")
 
+/** 站点那个「今日新闻」页（#/news，2.9.30）：App 有原生版 [NewsScreen]，导航「万物归一」里点到就开内置页 */
+private fun isNewsUrl(u: String): Boolean {
+    val at = u.indexOf("#/news")
+    if (at < 0) return false
+    val rest = u.substring(at + "#/news".length)
+    return rest.isEmpty() || rest[0] == '?' || rest[0] == '/' || rest[0] == '&'
+}
+
 /** 站点那个「关于」页 —— 同上，App 有原生版（[AboutScreen]），正文从 `app.json` 的 about 段来。 */
 private fun isAboutUrl(u: String): Boolean = u.contains("#/about")
 
@@ -425,7 +435,9 @@ private val TABS = listOf(
        原来的收藏页降级成内置页，从顶栏自定义入口进 —— 数据一个字没动。
        id 5 不改：老用户底栏排序 / 显隐是按 id 存的，换了数字他们的设置就全乱。
        2.5 曾把「足迹」塞成 id 6 的底栏页签，2.6 又挪回顶栏自定义入口了 —— id 6 空着不复用。 */
-    Tab(5, "阅闻", Icons.Rounded.RssFeed)
+    Tab(5, "阅闻", Icons.Rounded.RssFeed),
+    /* 2.9.30：空间（私人数据总览）—— id 6 以前空着，现在归它 */
+    Tab(6, "空间", Icons.Rounded.GridView)
 )
 
 fun tabLabel(id: Int): String = TABS.firstOrNull { it.id == id }?.label ?: "?"
@@ -488,6 +500,8 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
     var diceOpen by rememberSaveable { mutableStateOf(false) }
     /* App 3.0：快速记录弹窗（长按图标「快速记录」/ 快捷记录小组件 / page=quick） */
     var quickOpen by rememberSaveable { mutableStateOf(false) }
+    /* 2.9.30：今日新闻（站点 #/news 的原生版，导航「万物归一」那条认领到这儿） */
+    var newsOpen by rememberSaveable { mutableStateOf(false) }
 
     /* 2.9.15：聊天室不再是「跳到网页」，改成内置浮窗 ——
        点顶栏那颗气泡，右下角浮出来，翻页也不消失（连接不断）。
@@ -649,6 +663,8 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                     "check" -> checkOpen = true
                     "note" -> noteOpen = true
                 }
+            } else if (isNewsUrl(u)) {
+                newsOpen = true
             } else if (isMusicUrl(u)) {
                 musicOpen = true
             } else if (isNoteUrl(u)) {
@@ -755,6 +771,7 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
         smokeOpen = false
         diceOpen = false
         quickOpen = false
+        newsOpen = false
         if (!keepQuery) query = ""
         picker = PICK_NONE
         val i = visible.indexOf(id)
@@ -860,7 +877,7 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
     BackHandler(
         enabled = webUrl != null || openPost != null || quickOpen || ideaOpen || aboutOpen || footOpen ||
             helpOpen || logOpen || tagOpen.isNotBlank() || exOpen || checkOpen || musicOpen ||
-            noteOpen || todoOpen || pregOpen || smokeOpen || diceOpen || savedOpen || curId == TAB_READER
+            noteOpen || todoOpen || pregOpen || smokeOpen || diceOpen || savedOpen || newsOpen || curId == TAB_READER
     ) {
         when {
             /* 阅闻页：返回键先回站点首页，不直接退 App ——
@@ -869,6 +886,7 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
             webUrl == null && openPost == null && !quickOpen && !ideaOpen && !aboutOpen && !footOpen &&
                 !helpOpen && !logOpen && !exOpen && !checkOpen && !musicOpen &&
                 !noteOpen && !todoOpen && !pregOpen && !smokeOpen && !diceOpen && !savedOpen && curId == TAB_READER -> goTab(0)
+            newsOpen -> newsOpen = false
             quickOpen -> quickOpen = false
             webUrl != null -> webUrl = null
             ideaOpen -> ideaOpen = false
@@ -924,6 +942,7 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
         exOpen = false
         checkOpen = false
         noteOpen = false
+        newsOpen = false
         musicOpen = true
     }
 
@@ -1116,6 +1135,13 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                         diceOpen -> Box(Modifier.fillMaxSize().enterRise()) {
                             DiceScreen { diceOpen = false }
                         }
+                        newsOpen -> Box(Modifier.fillMaxSize().enterRise()) {
+                            NewsScreen(
+                                base = (Repo.lastBase.ifBlank { data.site.url }).trimEnd('/'),
+                                onOpen = { u -> open(u) },
+                                onBack = { newsOpen = false }
+                            )
+                        }
                         openPost != null -> {
                             /* 阅读页也走 pager：左右滑动就是上一篇 / 下一篇，跟站点 POSTS 邻页一个体验。
                                顺序跟文章列表共用 orderedPosts()，滑到的下一篇一定是列表里挨着的那篇。 */
@@ -1251,6 +1277,8 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                                    这页 2.6 起就是内置整屏页，入口一直只藏在链接行那条胶囊里；
                                    链接行现在按宽度只显示图标或文字，它更该有自己的键。 */
                                 onFoot = { footOpen = true },
+                                /* 2.9.30：空间（四格那颗）—— 切到底栏「空间」页签 */
+                                onSpace = { goTab(6) },
                                 onTheme = { prefs.updateTheme(if (dark) "light" else "dark") },
                                 onOpenSearch = { searchOpen = true },
                                 filter = filter,
@@ -1333,6 +1361,19 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                                                配色由 YuewenRoot 用壹号栈的调色板生成，
                                                所以它看起来和站内其它页是同一套风格。 */
                                             YuewenRoot(pal = LocalXyPal.current, dark = dark)
+                                        }
+                                        6 -> Box(Modifier.fillMaxSize().enterRise()) {
+                                            SpaceScreen(
+                                                local = local,
+                                                notes = notes,
+                                                todos = todos,
+                                                space = space,
+                                                onOpenIdeas = { ideaOpen = true },
+                                                onOpenNotes = { noteOpen = true },
+                                                onOpenTodos = { todoOpen = true },
+                                                onOpenExtracts = { exOpen = true },
+                                                onOpenQuick = { quickOpen = true }
+                                            )
                                         }
                                         else -> Box(Modifier.fillMaxSize().enterRise()) {
                                             SettingsScreen(
