@@ -51,7 +51,17 @@ data class InboxItem(
     val url: String = "",
     val ts: Long = 0L,
     /** App 3.0：分享进来的图片/文件在本机的绝对路径（filesDir/space_files/…）；纯文字为空 */
-    val img: String = ""
+    val img: String = "",
+    /* App 2.9.32：对齐网页端收集箱 —— 类型 / 标题 / 标签 / 状态 / 转成了什么。
+       老数据缺这些字段用默认值（文本 / 未整理），不丢内容 */
+    /** text / link / image / video / code / file */
+    val kind: String = "text",
+    val title: String = "",
+    val tags: List<String> = emptyList(),
+    /** new 未整理 / done 已整理 / archived 已归档 */
+    val status: String = "new",
+    /** 转成了什么：note / todo / clip / article；空 = 还没转 */
+    val convertedTo: String = ""
 )
 
 /** 阅读页存下来的一段话 */
@@ -414,19 +424,81 @@ class Local private constructor(ctx: Context) {
     var inbox: List<InboxItem> by mutableStateOf(readInbox())
         private set
 
-    fun addInbox(text: String, img: String = ""): Boolean {
+    fun addInbox(text: String, img: String = ""): Boolean = addInboxItem(text = text, img = img)
+
+    /**
+     * App 2.9.32：收集箱完整版（对齐网页端）—— 可指定类型 / 标题 / 标签 / 链接。
+     * kind 留空 = 自动识别（图片→image、代码围栏→code、纯网址→link、视频站→video，否则 text）。
+     */
+    fun addInboxItem(
+        text: String,
+        img: String = "",
+        kind: String = "auto",
+        title: String = "",
+        tags: List<String> = emptyList(),
+        url: String = ""
+    ): Boolean {
         val t = text.trim()
         if (t.isEmpty() && img.isBlank()) return false
+        val u = url.trim().ifBlank { urlIn(t) }
+        val k = if (kind.isBlank() || kind == "auto") autoInboxKind(t, img, u) else kind
+        val cleanTitle = title.trim().ifBlank { t.lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(40).orEmpty() }
         val one = InboxItem(
             id = "b-" + System.currentTimeMillis().toString(36) + "-" + (100..999).random(),
             text = t.ifBlank { "🖼 分享的图片" },
-            url = urlIn(t),
+            url = u,
             ts = System.currentTimeMillis(),
-            img = img
+            img = img,
+            kind = k,
+            title = cleanTitle.ifBlank { if (img.isNotBlank()) "图片" else "未命名" },
+            tags = tags.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(8),
+            status = "new"
         )
         inbox = listOf(one) + inbox
         saveInbox()
         return true
+    }
+
+    /** 自动识别类型（跟网页端 inbox-add 的规则一致） */
+    private fun autoInboxKind(content: String, img: String, url: String): String {
+        if (img.isNotBlank()) return "image"
+        if (content.startsWith("```") || content.contains("\n    ")) return "code"
+        if (url.isNotBlank() && content.trim() == url) return "link"
+        if (Regex("https?://(youtu\\.be|youtube\\.com|bilibili\\.com|vimeo\\.com)", RegexOption.IGNORE_CASE)
+                .containsMatchIn(content)
+        ) return "video"
+        return "text"
+    }
+
+    fun updateInbox(
+        id: String,
+        kind: String? = null,
+        title: String? = null,
+        url: String? = null,
+        text: String? = null,
+        tags: List<String>? = null
+    ) {
+        inbox = inbox.map { r ->
+            if (r.id != id) r else r.copy(
+                kind = kind?.takeIf { it.isNotBlank() } ?: r.kind,
+                title = title?.trim() ?: r.title,
+                url = url?.trim() ?: r.url,
+                text = text ?: r.text,
+                tags = tags?.map { it.trim() }?.filter { it.isNotEmpty() }?.distinct()?.take(8) ?: r.tags
+            )
+        }
+        saveInbox()
+    }
+
+    fun setInboxStatus(id: String, status: String) {
+        inbox = inbox.map { if (it.id == id) it.copy(status = status) else it }
+        saveInbox()
+    }
+
+    /** 标记转成了什么（转笔记 / 待办 / 剪藏 / 文章后调用；同时置为已整理） */
+    fun markInboxConverted(id: String, to: String) {
+        inbox = inbox.map { if (it.id == id) it.copy(status = "done", convertedTo = to) else it }
+        saveInbox()
     }
 
     fun removeInbox(id: String) {

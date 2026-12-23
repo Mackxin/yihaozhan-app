@@ -41,7 +41,10 @@ data class Note(
     val customTitle: Boolean = false,
     val tags: List<String> = emptyList(),
     /** 非空 = 在回收站里。存的是「什么时候删的」，回收站按它倒序 */
-    val deletedAt: Long? = null
+    val deletedAt: Long? = null,
+    /* App 2.9.32：对齐网页端笔记的 kind（note 笔记 / idea 灵感 / excerpt 摘录 / article 文章）。
+       老数据缺字段默认 note；「创作」页写的都从 note 起，可转文章 */
+    val kind: String = "note"
 )
 
 /**
@@ -84,12 +87,20 @@ class Notes private constructor(ctx: Context) {
     fun byId(id: String): Note? = notes.firstOrNull { it.id == id }
 
     /** 新建一条空笔记并返回它（编辑器直接进） */
-    fun create(): Note {
+    fun create(kind: String = "note"): Note {
         val now = System.currentTimeMillis()
-        val one = Note(id = uid(), title = "", content = "", createdAt = now, updatedAt = now)
+        val k = if (kind in setOf("note", "idea", "excerpt", "article")) kind else "note"
+        val one = Note(id = uid(), title = "", content = "", createdAt = now, updatedAt = now, kind = k)
         notes = listOf(one) + notes
         persist()
         return one
+    }
+
+    /** 改笔记类型（笔记 ↔ 文章；对齐网页端「转为文章」） */
+    fun setKind(id: String, kind: String) {
+        val k = if (kind in setOf("note", "idea", "excerpt", "article")) kind else "note"
+        notes = notes.map { if (it.id == id) it.copy(kind = k, updatedAt = System.currentTimeMillis()) else it }
+        persist()
     }
 
     /**

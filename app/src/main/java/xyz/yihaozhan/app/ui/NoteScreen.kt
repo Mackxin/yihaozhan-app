@@ -93,12 +93,19 @@ import java.util.Locale
  *  ① 列表：搜索 + 标签筛选 + 置顶在前；② 编辑器：Markdown 编辑 / 预览；③ 回收站：恢复或彻底删。
  */
 @Composable
-fun NoteScreen(notes: Notes, onBack: () -> Unit) {
+fun NoteScreen(
+    notes: Notes,
+    onBack: () -> Unit,
+    /* App 2.9.32：空间页「创作」页签里用同一个编辑器，标题显示「创作」；
+       从空间「笔记」点某条进来时直接打开那条的编辑器 */
+    heading: String = "随手记",
+    startNoteId: String? = null
+) {
     val pal = LocalXyPal.current
     val ctx = LocalContext.current
 
     /* null = 在列表上；非 null = 正在编这一条 */
-    var editingId by remember { mutableStateOf<String?>(null) }
+    var editingId by remember { mutableStateOf<String?>(startNoteId) }
     /* 0 = 笔记，1 = 回收站 */
     var seg by remember { mutableStateOf(0) }
     var q by remember { mutableStateOf("") }
@@ -177,7 +184,7 @@ fun NoteScreen(notes: Notes, onBack: () -> Unit) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回", tint = pal.text)
             }
             Text(
-                "随手记",
+                heading,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
                 color = pal.dim,

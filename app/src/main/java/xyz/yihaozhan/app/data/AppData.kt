@@ -44,7 +44,10 @@ data class AppPayload(
        只当**默认值**用 —— 用户在自己手机上改过就以本机设置为准 */
     val read: ReadCfg? = null,
     /* 分享页顶部广告条（站点后台「广告」）：null = 老 json 没有，App 不画 */
-    val ad: AdCfg? = null
+    val ad: AdCfg? = null,
+    /* App 2.9.32 / 站点 v230：空间总览模块默认顺序与显隐（后台「站点信息 → 我的空间」）。
+       null = 老 json，用内置默认：quick 第一、其余全开 */
+    val space: SpaceCfg? = null
 ) {
     val isEmpty: Boolean get() = feed.isEmpty() && posts.isEmpty() && cats.isEmpty()
 }
@@ -202,6 +205,17 @@ data class TopCfg(
         get() = brand || links || saved || theme || chat || foot || space || refresh
     /** 搜索行同理（搜索条 + 筛选胶囊都关了就不留空档） */
     val searchRowVisible: Boolean get() = search || filter
+}
+
+/** 空间总览一个模块：id + 显隐。id 取 quick/date/today/stats/recent/common/activity */
+@Serializable
+data class SpaceWidget(val id: String = "", val on: Boolean = true)
+
+/** 空间总览模块配置（后台默认）：顺序就是数组顺序，默认快速记录第一 */
+@Serializable
+data class SpaceCfg(val widgets: List<SpaceWidget> = emptyList()) {
+    /** 后台开着的模块（按后台顺序）；配置缺失时由调用方兜底 */
+    val shown: List<String> get() = widgets.filter { it.on }.map { it.id }.filter { it.isNotBlank() }
 }
 
 /**

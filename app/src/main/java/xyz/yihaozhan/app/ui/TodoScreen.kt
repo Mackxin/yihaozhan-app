@@ -425,8 +425,8 @@ fun TodoScreen(onBack: () -> Unit) {
         EditDialog(
             todo = old,
             onDismiss = { editing = null },
-            onSave = { text, due, pri ->
-                todos.update(old.id, text = text, due = due, pri = pri)
+            onSave = { text, due, pri, notes, tags ->
+                todos.update(old.id, text = text, due = due, pri = pri, notes = notes, tags = tags)
                 editing = null
             },
             onDelete = {
@@ -714,6 +714,19 @@ private fun TodoRow(
                     }
                 }
             }
+            /* App 2.9.32：备注 + 标签（对齐网页端待办） */
+            if (t.notes.isNotBlank()) {
+                Spacer(Modifier.height(3.dp))
+                Text(t.notes, fontSize = 12.sp, lineHeight = 18.sp, color = pal.mute, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            if (t.tags.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    t.tags.take(4).forEach { tg ->
+                        Text("#$tg", fontSize = 11.sp, color = pal.inkA1)
+                    }
+                }
+            }
         }
     }
 }
@@ -723,13 +736,15 @@ private fun TodoRow(
 private fun EditDialog(
     todo: Todo,
     onDismiss: () -> Unit,
-    onSave: (String, String, Int) -> Unit,
+    onSave: (String, String, Int, String, List<String>) -> Unit,
     onDelete: () -> Unit
 ) {
     val pal = LocalXyPal.current
     var text by remember { mutableStateOf(todo.text) }
     var pri by remember { mutableStateOf(todo.pri) }
     var due by remember { mutableStateOf(todo.due) }
+    var note by remember { mutableStateOf(todo.notes) }
+    var tags by remember { mutableStateOf(todo.tags.joinToString(", ")) }
 
     Dialog(onDismissRequest = onDismiss) {
         Column(
@@ -770,6 +785,10 @@ private fun EditDialog(
                 DueChip("今天", Todos.today(), due) { due = Todos.today() }
                 DueChip("明天", Todos.shift(1), due) { due = Todos.shift(1) }
             }
+            Spacer(Modifier.height(8.dp))
+            SpField(note, { if (it.length <= 400) note = it }, "备注（可选，比如几点前、带什么）", singleLine = true)
+            Spacer(Modifier.height(8.dp))
+            SpField(tags, { if (it.length <= 100) tags = it }, "标签，逗号分隔（可选）", singleLine = true)
             Spacer(Modifier.height(18.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(
@@ -788,7 +807,9 @@ private fun EditDialog(
                         .weight(2f)
                         .clip(RoundedCornerShape(12.dp))
                         .background(pal.grad())
-                        .clickable { onSave(text, due, pri) }
+                        .clickable {
+                            onSave(text, due, pri, note.trim(), spParseTags(tags))
+                        }
                         .padding(vertical = 11.dp),
                     contentAlignment = Alignment.Center
                 ) {

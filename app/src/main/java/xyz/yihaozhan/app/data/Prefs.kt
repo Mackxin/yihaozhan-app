@@ -163,6 +163,13 @@ class Prefs private constructor(ctx: Context) {
     var homeBlocks by mutableStateOf(sp.getString("homeBlocks", "") ?: "")
         private set
 
+    /**
+     * App 2.9.32：空间总览模块的本机顺序与显隐（逗号分隔的 id，只存开着的）。
+     * 空串 = 没单独调过，跟站点后台那份默认走（[spaceModuleList]）。
+     */
+    var spaceModules by mutableStateOf(sp.getString("spaceModules", "") ?: "")
+        private set
+
     /** 卡片密度：0 紧凑（一屏多几行）/ 1 标准 */
     var cardDensity by mutableStateOf(sp.getInt("cardDensity", 1).coerceIn(0, 1))
         private set
@@ -236,6 +243,14 @@ class Prefs private constructor(ctx: Context) {
         cardDensity = v.coerceIn(0, 1)
         sp.edit().putInt("cardDensity", cardDensity).apply()
     }
+
+    /** 空间模块：本机单独调过就写这一份；传空 = 清掉、回到跟后台默认 */
+    fun updateSpaceModules(v: List<String>) {
+        spaceModules = v.joinToString(",")
+        sp.edit().putString("spaceModules", spaceModules).apply()
+    }
+
+    fun clearSpaceModules() = updateSpaceModules(emptyList())
 
     /** 首页板块：改显示 / 改顺序都写这一份 */
     fun updateHomeBlocks(v: List<String>) {

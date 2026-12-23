@@ -160,8 +160,8 @@ class SpaceStore private constructor(ctx: Context) {
      * 把老仓库全量镜像进 Room。
      * 在快照数据变化时调用（MainActivity 里的 snapshotFlow），整表替换。
      */
-    fun syncFrom(local: Local, notes: Notes, todos: Todos) {
-        val rows = buildRows(local, notes, todos)
+    fun syncFrom(local: Local, notes: Notes, todos: Todos, clips: Clips? = null, timeline: TimelineStore? = null) {
+        val rows = buildRows(local, notes, todos, clips, timeline)
         scope.launch {
             runCatching { dao?.replaceAll(rows) }
             withContext(Dispatchers.Main) {
@@ -189,7 +189,9 @@ class SpaceStore private constructor(ctx: Context) {
         private fun tagsOf(text: String): List<String> =
             TAG_RE.findAll(text).map { it.groupValues[1] }.distinct().take(8).toList()
 
-        private fun buildRows(local: Local, notes: Notes, todos: Todos): List<SpaceRow> {
+        private fun buildRows(
+            local: Local, notes: Notes, todos: Todos, clips: Clips?, timeline: TimelineStore?
+        ): List<SpaceRow> {
             val out = ArrayList<SpaceRow>()
             /* 灵感随记 */
             local.ideas.forEach { i ->
@@ -243,6 +245,27 @@ class SpaceStore private constructor(ctx: Context) {
                     extra = JSONObject()
                         .put("done", t.done).put("due", t.due).put("pri", t.pri)
                         .put("doneAt", t.doneAt).toString()
+                )
+            }
+            /* App 2.9.32：剪藏（align 网页端 readingList） */
+            clips?.items?.forEach { c ->
+                out += SpaceRow(
+                    id = "clip:" + c.id, type = "clip",
+                    title = c.title.ifBlank { c.url }, content = c.desc + (if (c.note.isNotBlank()) "\n" + c.note else ""),
+                    tags = c.tags.joinToString(","),
+                    createdAt = c.createdAt, updatedAt = c.updatedAt, deletedAt = 0L, version = 1,
+                    extra = JSONObject().put("url", c.url).put("excerpt", c.excerpt)
+                        .put("status", c.status).put("progress", c.progress)
+                        .put("note", c.note).toString()
+                )
+            }
+            /* App 2.9.32：时间线手动条目 */
+            timeline?.items?.forEach { t ->
+                out += SpaceRow(
+                    id = "timeline:" + t.id, type = "timeline",
+                    title = t.text.take(40), content = t.text, tags = "",
+                    createdAt = t.at, updatedAt = t.at, deletedAt = 0L, version = 1,
+                    extra = ""
                 )
             }
             return out

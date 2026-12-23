@@ -84,12 +84,14 @@ import kotlin.math.roundToInt
 import xyz.yihaozhan.app.data.Post
 import xyz.yihaozhan.app.data.Local
 import xyz.yihaozhan.app.data.MusicPlay
+import xyz.yihaozhan.app.data.Clips
 import xyz.yihaozhan.app.data.Notes
 import xyz.yihaozhan.app.data.Prefs
 import xyz.yihaozhan.app.data.Repo
 import xyz.yihaozhan.app.data.SpaceBackup
 import xyz.yihaozhan.app.data.SpaceFiles
 import xyz.yihaozhan.app.data.SpaceStore
+import xyz.yihaozhan.app.data.TimelineStore
 import xyz.yihaozhan.app.data.Todos
 import xyz.yihaozhan.app.data.UpdateRepo
 import xyz.yihaozhan.app.chat.ChatHub
@@ -489,6 +491,8 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
     /* 随手记（2.7.7）：以前也是拿 WebView 打开站点 #/note，现在原生了。
        数据在 Notes 里（字段跟网页版同形），第一次进来会把网页版攒的搬过来。 */
     var noteOpen by rememberSaveable { mutableStateOf(false) }
+    /* App 2.9.32：从空间「笔记」页签点某条，直接打开那条的编辑器 */
+    var noteStartId by rememberSaveable { mutableStateOf<String?>(null) }
     /* 待办清单（2.9）：导航「万物归一 → 待办清单」那条 `#/todo` 认领成这一页。
        数据在 Todos 里（字段跟网页版同形，导出的 JSON 两边能互相导入）。 */
     var todoOpen by rememberSaveable { mutableStateOf(false) }
@@ -514,14 +518,16 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
     val notes = remember { Notes.of(context) }
     val todos = remember { Todos.of(context) }
     val space = remember { SpaceStore.of(context) }
+    val clips = remember { Clips.of(context) }
+    val timeline = remember { TimelineStore.of(context) }
     LaunchedEffect(Unit) { notes.migrateFromWeb(context) }
 
     /* App 3.0：私人数据统一镜像 —— 随记 / 收集箱 / 摘录 / 笔记 / 待办 一有变化就写进 Room `space_items` */
     LaunchedEffect(Unit) {
         space.ensureLoaded()
         snapshotFlow {
-            listOf(local.ideas, local.inbox, local.extracts, notes.notes, todos.items)
-        }.collect { space.syncFrom(local, notes, todos) }
+            listOf(local.ideas, local.inbox, local.extracts, notes.notes, todos.items, clips.items, timeline.items)
+        }.collect { space.syncFrom(local, notes, todos, clips, timeline) }
     }
     /* App 3.0：自动备份（12 小时一次，写 filesDir/space_backups，保留最近 5 份） */
     LaunchedEffect(Unit) {
@@ -661,14 +667,14 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                 when (u.removePrefix("app://").trimEnd('/')) {
                     "extract" -> exOpen = true
                     "check" -> checkOpen = true
-                    "note" -> noteOpen = true
+                    "note" -> { noteStartId = null; noteOpen = true }
                 }
             } else if (isNewsUrl(u)) {
                 newsOpen = true
             } else if (isMusicUrl(u)) {
                 musicOpen = true
             } else if (isNoteUrl(u)) {
-                noteOpen = true
+                noteStartId = null; noteOpen = true
             } else if (isTodoUrl(u)) {
                 todoOpen = true
             } else if (isIdeaUrl(u)) {
@@ -1121,7 +1127,7 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                             MusicScreen { musicOpen = false }
                         }
                         noteOpen -> Box(Modifier.fillMaxSize().enterRise()) {
-                            NoteScreen(notes = notes) { noteOpen = false }
+                            NoteScreen(notes = notes, onBack = { noteOpen = false; noteStartId = null }, startNoteId = noteStartId)
                         }
                         todoOpen -> Box(Modifier.fillMaxSize().enterRise()) {
                             TodoScreen { todoOpen = false }
@@ -1230,7 +1236,7 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                                         /* 本地音乐：站点的 #/music 在 App 里是内置页 */
                                         raw.startsWith("music") -> musicOpen = true
                                         /* 随手记：站点的 #/note 也是内置页了（2.7.7） */
-                                        raw.startsWith("note") -> noteOpen = true
+                                        raw.startsWith("note") -> { noteStartId = null; noteOpen = true }
                                         /* 待办清单：站点的 #/todo（2.9） */
                                         raw.startsWith("todo") -> todoOpen = true
                                         /* 数据洞察 = 足迹页。2.6 起是内置整屏页（不再占底栏页签），
@@ -1367,12 +1373,14 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                                                 local = local,
                                                 notes = notes,
                                                 todos = todos,
+                                                clips = clips,
+                                                timeline = timeline,
                                                 space = space,
+                                                prefs = prefs,
+                                                backendMods = data?.space?.widgets?.map { it.id to it.on } ?: emptyList(),
                                                 onOpenIdeas = { ideaOpen = true },
-                                                onOpenNotes = { noteOpen = true },
-                                                onOpenTodos = { todoOpen = true },
-                                                onOpenExtracts = { exOpen = true },
-                                                onOpenQuick = { quickOpen = true }
+                                                onOpenNote = { id -> noteStartId = id; noteOpen = true },
+                                                onOpenExtracts = { exOpen = true }
                                             )
                                         }
                                         else -> Box(Modifier.fillMaxSize().enterRise()) {
@@ -1451,7 +1459,7 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                     ideaOpen = false
                     savedOpen = false
                     when (kind) {
-                        "note" -> noteOpen = true
+                        "note" -> { noteStartId = null; noteOpen = true }
                         "todo" -> todoOpen = true
                         else -> ideaOpen = true
                     }

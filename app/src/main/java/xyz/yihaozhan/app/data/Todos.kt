@@ -33,7 +33,10 @@ data class Todo(
     /** 0 普通 / 1 重要 / 2 紧急 */
     val pri: Int = 0,
     val at: Long = 0L,
-    val doneAt: Long = 0L
+    val doneAt: Long = 0L,
+    /* App 2.9.32：对齐网页端待办 —— 备注 + 标签。老数据缺省为空，不影响导出导入 */
+    val notes: String = "",
+    val tags: List<String> = emptyList()
 )
 
 /**
@@ -109,12 +112,20 @@ class Todos private constructor(ctx: Context) {
 
     /* ------------------------------ 读写 ------------------------------ */
 
-    fun add(text: String, due: String = "", pri: Int = 0): Todo? {
+    fun add(
+        text: String,
+        due: String = "",
+        pri: Int = 0,
+        notes: String = "",
+        tags: List<String> = emptyList()
+    ): Todo? {
         val t = text.replace(Regex("\\s+"), " ").trim()
         if (t.isEmpty()) return null
         val one = Todo(
             id = uid(), text = t.take(200), done = false,
-            due = due, pri = pri.coerceIn(0, 2), at = System.currentTimeMillis()
+            due = due, pri = pri.coerceIn(0, 2), at = System.currentTimeMillis(),
+            notes = notes.trim().take(400),
+            tags = tags.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(8)
         )
         items = listOf(one) + items
         persist()
@@ -136,14 +147,23 @@ class Todos private constructor(ctx: Context) {
     }
 
     /** 改文字 / 日期 / 优先级，一次传全（null = 这项不动） */
-    fun update(id: String, text: String? = null, due: String? = null, pri: Int? = null) {
+    fun update(
+        id: String,
+        text: String? = null,
+        due: String? = null,
+        pri: Int? = null,
+        notes: String? = null,
+        tags: List<String>? = null
+    ) {
         val old = items.firstOrNull { it.id == id } ?: return
         val t = text?.replace(Regex("\\s+"), " ")?.trim()
         if (t != null && t.isEmpty()) return          // 改成空就当没改，别把内容弄丢
         val one = old.copy(
             text = t?.take(200) ?: old.text,
             due = due ?: old.due,
-            pri = pri?.coerceIn(0, 2) ?: old.pri
+            pri = pri?.coerceIn(0, 2) ?: old.pri,
+            notes = notes?.trim()?.take(400) ?: old.notes,
+            tags = tags?.map { it.trim() }?.filter { it.isNotEmpty() }?.distinct()?.take(8) ?: old.tags
         )
         if (one == old) return
         items = items.map { if (it.id == id) one else it }

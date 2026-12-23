@@ -445,7 +445,7 @@ fun SettingsScreen(
                     )
                     Spacer(Modifier.height(10.dp))
                     Segmented(
-                        options = listOf("首页", "分享", "文章", "导航", "设置", "收藏"),
+                        options = listOf("首页", "分享", "文章", "导航", "设置", "收藏", "空间"),
                         selected = prefs.startTab,
                         compact = true
                     ) { prefs.updateStartTab(it) }
