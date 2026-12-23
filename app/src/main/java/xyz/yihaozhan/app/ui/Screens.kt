@@ -1980,7 +1980,7 @@ private fun brief(ctx: android.content.Context, msg: String) =
  * 整排可以横滑 —— 小屏上七颗胶囊排不满一行，硬塞会压成两行把正文挤下去。
  */
 @Composable
-private fun VoiceChips(spk: Speaker) {
+fun VoiceChips(spk: Speaker) {
     val pal = LocalXyPal.current
     listOf(0.8f to "0.8×", 1f to "1.0×", 1.25f to "1.25×", 1.5f to "1.5×").forEach { (r, label) ->
         MiniChip(label, spk.rate == r) { spk.updateRate(r) }

@@ -2,6 +2,7 @@ package xyz.yihaozhan.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,9 +15,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -269,6 +273,11 @@ fun NewsScreen(
     val scope = rememberCoroutineScope()
     val repo = remember(base) { NewsRepo(base) }
 
+    /* 朗读（2.9.33）：复用文章页那套系统 TTS（Speak.kt），不引第三方、不联网。
+       readScope 记当前念的是整篇("all")还是某一条("item:i")，只为了按钮/高亮跟着变。 */
+    val spk = rememberSpeaker()
+    var readScope by remember { mutableStateOf("") }
+
     var feed by remember { mutableStateOf(NewsCache.feed) }
     var hist by remember { mutableStateOf(NewsCache.hist) }
     var hots by remember { mutableStateOf(NewsCache.hots.toMap()) }
@@ -283,6 +292,21 @@ fun NewsScreen(
     var histBusy by remember { mutableStateOf(false) }
     var hotErr by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var hotBusy by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+
+    /* 整篇朗读：日期开场 + 逐条要闻 + 每日一句（拼成纯文本交给系统 TTS） */
+    fun speakAllNews() {
+        val f = feed ?: return
+        if (f.news.isEmpty()) return
+        val body = buildString {
+            append("今日要闻")
+            if (f.date.isNotBlank()) append("，").append(f.date)
+            append("。\n")
+            f.news.forEachIndexed { i, t -> append(i + 1).append("、").append(t).append("\n") }
+            if (f.tip.isNotBlank()) append("每日一句：").append(f.tip)
+        }
+        readScope = "all"
+        spk.speak(body)
+    }
 
     fun loadFeed() {
         if (feedBusy) return
@@ -358,6 +382,8 @@ fun NewsScreen(
         val expired = stamp > 0L && now - stamp > NEWS_TTL
         if (force || expired) {
             force = false
+            spk.stop()
+            readScope = ""
             NewsCache.reset()
             feed = null
             hist = null
@@ -398,6 +424,46 @@ fun NewsScreen(
                 color = pal.dim,
                 modifier = Modifier.weight(1f)
             )
+            val allPlaying = spk.speaking && readScope == "all"
+            val canRead = feed?.news?.isNotEmpty() == true
+            IconButton(
+                onClick = {
+                    if (allPlaying) {
+                        spk.stop()
+                        readScope = ""
+                    } else {
+                        speakAllNews()
+                    }
+                },
+                enabled = allPlaying || canRead
+            ) {
+                Icon(
+                    if (allPlaying) Icons.Rounded.StopCircle else Icons.AutoMirrored.Rounded.VolumeUp,
+                    contentDescription = if (allPlaying) "停止朗读" else "朗读今日要闻",
+                    tint = when {
+                        allPlaying -> pal.inkA3
+                        canRead -> pal.dim
+                        else -> pal.mute
+                    }
+                )
+            }
+        }
+        /* 朗读中才出来的那排胶囊：语速四档 + 定时停止（跟文章阅读页共用 VoiceChips） */
+        if (spk.speaking) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(start = 14.dp, end = 14.dp, bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    if (readScope == "all") "🔊 朗读中" else "🔊 单条朗读",
+                    fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = pal.inkA3
+                )
+                VoiceChips(spk)
+            }
         }
 
         LazyColumn(
@@ -444,6 +510,7 @@ fun NewsScreen(
                         f.news.isEmpty() -> NewsEmpty("fail") { loadFeed() }
                         else -> {
                             f.news.forEachIndexed { i, t ->
+                                val oneOn = spk.speaking && readScope == "item:$i"
                                 Row(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
                                     Text(
                                         if (i < 9) "0" + (i + 1) else "" + (i + 1),
@@ -453,7 +520,26 @@ fun NewsScreen(
                                     )
                                     Text(
                                         t, fontSize = 13.5.sp, lineHeight = 21.sp,
-                                        color = pal.text, modifier = Modifier.weight(1f)
+                                        color = if (oneOn) pal.inkA1 else pal.text,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        if (oneOn) "⏹" else "🔊",
+                                        fontSize = 12.sp,
+                                        color = if (oneOn) pal.inkA3 else pal.mute,
+                                        modifier = Modifier
+                                            .padding(start = 6.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                if (oneOn) {
+                                                    spk.stop()
+                                                    readScope = ""
+                                                } else {
+                                                    readScope = "item:$i"
+                                                    spk.speak(t)
+                                                }
+                                            }
+                                            .padding(horizontal = 5.dp, vertical = 2.dp)
                                     )
                                 }
                             }
