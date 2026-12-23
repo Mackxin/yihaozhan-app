@@ -94,14 +94,18 @@ fun UpdateDialog(
                         color = pal.mute
                     )
                 } else if (upd.apk != null) {
-                    Text("下载好了，点「去安装」交给系统装。", fontSize = 13.sp, color = pal.dim)
+                    Text("下载完成，已经自动打开系统安装界面。", fontSize = 13.sp, color = pal.dim)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "第一次会问「允许安装未知应用」，允许一次就行。",
+                        "没弹出来的话点「去安装」再试；第一次装会问「允许安装未知应用」，允许一次就行。",
                         fontSize = 11.5.sp,
                         lineHeight = 18.sp,
                         color = pal.mute
                     )
+                    if (upd.error != null) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(upd.error ?: "", fontSize = 11.5.sp, lineHeight = 17.sp, color = pal.inkA2)
+                    }
                 } else {
                     Text(
                         info.notes.ifBlank { "看看这次改了什么，装上就是了。" },

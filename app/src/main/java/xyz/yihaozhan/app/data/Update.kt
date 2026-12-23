@@ -54,18 +54,32 @@ object UpdateRepo {
      * 1.5 MB 的包要 24 秒；自己的虚拟主机能到 140 KB/s，11 秒就完了。
      * 镜像里没摆这两个文件的（只传了 app.json）会 404，顺着往下试就是了。
      */
+    /**
+     * 2.9.31：内置主域（http://yihaozhan.bond）也是候选源，排在用户镜像之后、GitHub 之前。
+     * 虚拟主机就在国内，3.2 MB 的包二十来秒，比 Pages（常 50 秒起）稳得多；
+     * 没填自定义镜像的人也能走它。用户镜像/主域都排完才轮 Pages → raw → jsDelivr。
+     */
+    private const val BUILTIN_BASE = "http://yihaozhan.bond/api/app.json"
+
+    private fun bases(mirror: String, preferMirror: Boolean): List<String> =
+        (Repo.sources(mirror, preferMirror) + BUILTIN_BASE)
+            /* 用户填的镜像若就是 .bond（主页迁移前是 .xyz），去重后不会多试一遍 */
+            .distinctBy { it.replace("://yihaozhan.xyz", "://yihaozhan.bond").trimEnd('/') }
+
     fun versionUrls(mirror: String, preferMirror: Boolean): List<String> =
-        Repo.sources(mirror, preferMirror).map { Repo.derive(it, "app-version.json") }
+        bases(mirror, preferMirror).map { Repo.derive(it, "app-version.json") }
 
     fun apkUrls(mirror: String, preferMirror: Boolean): List<String> =
-        Repo.sources(mirror, preferMirror).map { Repo.derive(it, "app.apk") }
+        bases(mirror, preferMirror).map { Repo.derive(it, "app.apk") }
 
 
     private val client by lazy {
         okhttp3.OkHttpClient.Builder()
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
-            .callTimeout(180, TimeUnit.SECONDS)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            /* 2.9.31：单次读等 25 秒、整包最多 120 秒 —— 连接假死/服务端不给尾包时
+               以前要问满 60 秒 × 3 分钟、界面一直停在 99%「下载中…」。现在到点就换源。 */
+            .readTimeout(25, TimeUnit.SECONDS)
+            .callTimeout(120, TimeUnit.SECONDS)
             .build()
     }
 
@@ -190,6 +204,8 @@ object UpdateRepo {
         /* 依次试每个源。第一个源允许接着上次的残包下；换源时先把残包删掉 ——
            不同站点的包未必是同一个构建，拼起来会得到一个装不上的坏包。 */
         for ((idx, url) in apkUrls(mirror, preferMirror).withIndex()) {
+            /* 换源前先把进度归零：上一源下到 99% 失败后，界面不能还假装停在 99% */
+            if (idx > 0) onProgress(0f)
             val f = runCatching {
                 downloadFrom(ctx, url, info, resume = idx == 0, onProgress = onProgress)
             }.getOrNull()
@@ -303,7 +319,7 @@ object UpdateRepo {
                                         if (total > 0) {
                                             val p = (done.toFloat() / total).coerceIn(0f, 1f)
                                             /* 别为了 1% 的粒度把界面刷爆 */
-                                            if (p - lastSent > 0.01f) {
+                                            if (p - lastSent > 0.01f || p >= 1f) {
                                                 lastSent = p
                                                 onProgress(p)
                                             }

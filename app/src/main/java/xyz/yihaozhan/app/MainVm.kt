@@ -163,6 +163,19 @@ class MainVm(app: Application) : AndroidViewModel(app) {
                     error = "下载中断了，再点一次会接着下"
                 )
             }
+            /* 2.9.31：下完不再停在弹窗等用户点「去安装」—— 直接拉起系统安装界面。
+               没有「安装未知应用」权限的，跳到系统授权页并说清楚回来点哪儿；
+               安装器没拉起来的（极少数 ROM）留着弹窗上的「去安装」兜底。 */
+            if (f != null) {
+                if (UpdateRepo.canInstall(ctx)) {
+                    if (!UpdateRepo.install(ctx, f)) {
+                        upd = upd.copy(error = "下载好了，但系统安装界面没打开，点「去安装」再试一次")
+                    }
+                } else {
+                    UpdateRepo.openInstallSetting(ctx)
+                    upd = upd.copy(error = "第一次安装要先打开「允许安装未知应用」，打开后回来点「去安装」")
+                }
+            }
         }
     }
 

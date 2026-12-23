@@ -37,8 +37,22 @@ class Prefs private constructor(ctx: Context) {
      * 填了就让**它排第一**，成功就不再问 GitHub —— 国内直连 Pages 常常要等十几秒。
      * 存的是完整文件地址；用户只填域名或目录时由 [updateDataMirror] 补成 `…/api/app.json`。
      */
-    var dataMirror by mutableStateOf(sp.getString("dataMirror", "").orEmpty())
+    var dataMirror by mutableStateOf(fixMirror(sp.getString("dataMirror", "").orEmpty()))
         private set
+
+    init {
+        /* 2.9.31：yihaozhan.xyz 已撤（DNS 没了），老用户存的镜像地址还指着它会一直连不上 ——
+           一打开就顺手把旧域名换成主域 .bond，设置页显示的地址也跟着变 */
+        val fixed = fixMirror(sp.getString("dataMirror", "").orEmpty())
+        if (fixed != sp.getString("dataMirror", "").orEmpty()) {
+            sp.edit().putString("dataMirror", fixed).apply()
+            dataMirror = fixed
+        }
+    }
+
+    /** 旧版主域 → 现在的主域；只改我们自己的域名，别人填的镜像原样保留 */
+    private fun fixMirror(v: String): String =
+        v.trim().replace("://yihaozhan.xyz", "://yihaozhan.bond")
 
     fun updateDataMirror(v: String) {
         var s = v.trim()

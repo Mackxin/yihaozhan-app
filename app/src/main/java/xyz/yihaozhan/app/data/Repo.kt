@@ -87,7 +87,8 @@ object Repo {
      * [preferMirror] = false 时镜像**完全不参与**（地址仍留着，下次切回来不用重填）。
      */
     fun sources(mirror: String, preferMirror: Boolean): List<String> = buildList {
-        val m = mirror.trim()
+        /* 旧主域 yihaozhan.xyz 已撤：不管镜像从哪来，先换成现在的主域再排进候选 */
+        val m = mirror.trim().replace("://yihaozhan.xyz", "://yihaozhan.bond")
         if (preferMirror && m.isNotEmpty()) add(m)
         add(URL)
         add(RAW)
