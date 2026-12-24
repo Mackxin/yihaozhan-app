@@ -120,8 +120,15 @@ private object NewsCache {
     }
 }
 
-/* 多源热榜（2.9.34）：8 个源来自 60s API；id 同时是 api/news.php 的 p 参数，与站点 news.js 对齐 */
-private data class HotSource(val id: String, val label: String, val icon: String, val path: String)
+/* 多源热榜（2.9.34）：8 个源来自 60s API；id 同时是 api/news.php 的 p 参数，与站点 news.js 对齐。
+   2.9.35：加 6 个 WhatsHot（whatshot.top，MIT）聚合源，走 api/news.php?ws=<id>（RSS 无 CORS，只走同源代理） */
+private data class HotSource(
+    val id: String,
+    val label: String,
+    val icon: String,
+    val path: String,
+    val ws: Boolean = false
+)
 
 private val HOT_SOURCES = listOf(
     HotSource("baidu", "百度热搜", "🔎", "baidu/hot"),
@@ -131,9 +138,16 @@ private val HOT_SOURCES = listOf(
     HotSource("toutiao", "今日头条", "📰", "toutiao"),
     HotSource("tieba", "贴吧热议", "💬", "baidu/tieba"),
     HotSource("itnews", "IT之家", "💻", "it-news"),
-    HotSource("hacker", "Hacker News", "🟠", "hacker-news/top")
+    HotSource("hacker", "Hacker News", "🟠", "hacker-news/top"),
+    HotSource("cls", "财联社电报", "📈", "", true),
+    HotSource("kr36", "36氪", "🚀", "", true),
+    HotSource("github", "GitHub 日榜", "🐙", "", true),
+    HotSource("juejin", "稀土掘金", "⛏️", "", true),
+    HotSource("v2ex", "V2EX", "🌐", "", true),
+    HotSource("bilibili", "哔哩哔哩", "📺", "", true)
 )
 private val HOT_SRC_PATH = HOT_SOURCES.associate { it.id to it.path }
+private val HOT_SRC_WS = HOT_SOURCES.filter { it.ws }.map { it.id }.toSet()
 private const val HOT_LIMIT = 15
 private val DEFAULT_HOT_SEL = listOf("baidu", "weibo", "douyin")
 
@@ -174,6 +188,15 @@ private fun hhmmss(ts: Long): String {
     return SimpleDateFormat("HH:mm:ss", Locale.CHINA).format(Date(ts))
 }
 
+/** RSS pubDate（GMT 字符串）→ 本地 HH:MM；解析不了就空串 */
+private fun rssTime(s: String): String {
+    if (s.isBlank()) return ""
+    return runCatching {
+        val d = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.ENGLISH).parse(s) ?: return@runCatching ""
+        SimpleDateFormat("HH:mm", Locale.CHINA).format(d)
+    }.getOrDefault("")
+}
+
 private suspend fun httpJson(url: String): Pair<Int, JSONObject?> =
     withContext(Dispatchers.IO) {
         try {
@@ -192,14 +215,15 @@ private suspend fun httpJson(url: String): Pair<Int, JSONObject?> =
         }
     }
 
-/** 拉一个源：先同源代理，再直连 60s */
+/** 拉一个源：先同源代理，再直连 60s（WhatsHot RSS 源只走同源代理，没有直连兜底） */
 private class NewsRepo(private val base: String) {
 
     var proxyDead: Boolean = false
 
-    suspend fun load(key: String): NewsResult {
+    suspend fun load(key: String, ws: Boolean = false): NewsResult {
         if (!proxyDead && base.isNotBlank()) {
-            val url = base + "/api/news.php?p=" + android.net.Uri.encode(key)
+            val url = base + (if (ws) "/api/news.php?ws=" else "/api/news.php?p=") +
+                android.net.Uri.encode(key)
             val (st, obj) = httpJson(url)
             if (st == 200 && obj != null && obj.optInt("code", -1) == 200) {
                 return NewsResult(obj.opt("data"), "")
@@ -212,6 +236,7 @@ private class NewsRepo(private val base: String) {
             }
             if (st == 429 || jc == 429) return NewsResult(null, "busy")
         }
+        if (ws) return NewsResult(null, "fail")
         var res = httpJson(NEWS_SRC + directPath(key))
         if (res.first == 429) {
             delay(1500)
@@ -301,6 +326,8 @@ private fun parseHot(key: String, data: Any?): List<HotItem> {
             x.has("score") -> cleanText(x.optString("score"))
             key == "itnews" && x.optString("created").isNotBlank() ->
                 x.optString("created").drop(5).take(11)
+            x.has("at") -> rssTime(x.optString("at"))
+            x.has("cat") -> cleanText(x.optString("cat"))
             else -> ""
         }
         val urlRaw = when {
@@ -399,7 +426,7 @@ fun NewsScreen(
         hotBusy = hotBusy + (id to true)
         hotErr = hotErr - id
         scope.launch {
-            val r = repo.load(id)
+            val r = repo.load(id, id in HOT_SRC_WS)
             hotBusy = hotBusy + (id to false)
             if (r.data != null) {
                 val hd = HotData(parseHot(id, r.data), System.currentTimeMillis())
@@ -538,7 +565,7 @@ fun NewsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                "📡 来自 60s API · " +
+                                "📡 来自 60s / WhatsHot · " +
                                     if (stamp > 0) "更新于 " + hhmmss(stamp) else "不存本站",
                                 fontSize = 11.5.sp, color = pal.mute
                             )
@@ -757,7 +784,7 @@ fun NewsScreen(
 
             item(key = "foot") {
                 Text(
-                    "新闻标题、热榜与历史上的今天来自 60s API 公开接口（MIT），本站只做展示、不在本站存储；标题与链接版权归原平台所有。",
+                    "新闻标题、热榜与历史上的今天来自 60s API 与 WhatsHot 公开接口（均 MIT），本站只做展示、不在本站存储；标题与链接版权归原平台所有。",
                     fontSize = 11.sp, lineHeight = 17.sp, color = pal.mute,
                     modifier = Modifier.padding(top = 16.dp)
                 )
