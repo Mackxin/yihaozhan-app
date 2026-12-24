@@ -1986,6 +1986,11 @@ fun VoiceChips(spk: Speaker) {
         MiniChip(label, spk.rate == r) { spk.updateRate(r) }
     }
     Box(Modifier.width(1.dp).height(16.dp).background(pal.outline))
+    /* 2.9.34：朗读音量（只动 TTS 输出，不改系统媒体音量） */
+    listOf(0.3f to "🔊30%", 0.5f to "🔊50%", 0.7f to "🔊70%", 1f to "🔊100%").forEach { (v, label) ->
+        MiniChip(label, kotlin.math.abs(spk.volume - v) < 0.01f) { spk.updateVolume(v) }
+    }
+    Box(Modifier.width(1.dp).height(16.dp).background(pal.outline))
     listOf(0, 15, 30, 60).forEach { m ->
         MiniChip(
             text = if (m == 0) "不定时" else "定时 $m 分",

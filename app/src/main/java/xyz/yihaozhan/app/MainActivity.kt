@@ -114,6 +114,8 @@ import xyz.yihaozhan.app.ui.LinksScreen
 import xyz.yihaozhan.app.ui.LocalXyPal
 import xyz.yihaozhan.app.ui.MusicScreen
 import xyz.yihaozhan.app.ui.MiniMusicBar
+import xyz.yihaozhan.app.ui.MiniNewsBar
+import xyz.yihaozhan.app.ui.Speaker
 import xyz.yihaozhan.app.ui.NoteScreen
 import xyz.yihaozhan.app.ui.PickItem
 import xyz.yihaozhan.app.ui.PickerSheet
@@ -518,6 +520,10 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
     val notes = remember { Notes.of(context) }
     val todos = remember { Todos.of(context) }
     val space = remember { SpaceStore.of(context) }
+    /* 今日新闻朗读（2.9.34）：TTS 提到 AppRoot 这一层，切页 / 离开新闻页都不释放，
+       声音接着念；迷你条和新闻页共用同一个 Speaker。 */
+    val newsVoice = remember { Speaker(context.applicationContext) }
+    DisposableEffect(newsVoice) { onDispose { newsVoice.release() } }
     val clips = remember { Clips.of(context) }
     val timeline = remember { TimelineStore.of(context) }
     LaunchedEffect(Unit) { notes.migrateFromWeb(context) }
@@ -952,6 +958,23 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
         musicOpen = true
     }
 
+    /* 迷你播报条点回来（2.9.34）：同音乐那条，先把占屏的浮层收掉再开新闻页 */
+    val openNewsPage: () -> Unit = {
+        webUrl = null
+        openPost = null
+        ideaOpen = false
+        aboutOpen = false
+        footOpen = false
+        helpOpen = false
+        logOpen = false
+        tagOpen = ""
+        exOpen = false
+        checkOpen = false
+        noteOpen = false
+        musicOpen = false
+        newsOpen = true
+    }
+
     /* 2.9.15：顶栏那颗气泡 —— 没开就开、展开中就收成胶囊、收着就重新展开。
        2.9.16：整个 lambda 用 remember 钉住 —— 每次重组新建一个 lambda 会让
        ChatOverlay 跟着白重组一遍（它参数一变就跳过不了）。 */
@@ -1006,6 +1029,8 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                            放进 bottomBar 而不是做成浮层：它占的高度会被 Scaffold 算进内容区
                            padding，不管在哪个页面都不会盖住正文最后一行。 */
                         if (!musicOpen) MiniMusicBar(onOpen = openMusicPage, navPad = !dockOn)
+                        /* 今日新闻还在念、人已经切去别的页 —— 底栏上面贴一条迷你播报条（2.9.34） */
+                        if (!newsOpen) MiniNewsBar(spk = newsVoice, onOpen = openNewsPage, navPad = !dockOn)
                         /* 底栏在「站外网页预览」时让位 —— 但后台给那条链接开了「显示底栏」就留着
                            （2.7.6 新增：逐条可控，默认开着）。
                            阅读页看设置：`dockInReader` 打开就留着（2.6.9 新增的开关），
@@ -1144,6 +1169,7 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                         newsOpen -> Box(Modifier.fillMaxSize().enterRise()) {
                             NewsScreen(
                                 base = (Repo.lastBase.ifBlank { data.site.url }).trimEnd('/'),
+                                spk = newsVoice,
                                 onOpen = { u -> open(u) },
                                 onBack = { newsOpen = false }
                             )

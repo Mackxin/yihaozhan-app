@@ -1,6 +1,7 @@
 package xyz.yihaozhan.app.ui
 
 import android.content.Context
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
@@ -45,6 +46,11 @@ class Speaker(private val ctx: Context) {
     var rate by mutableStateOf(1.0f)
         private set
 
+    /** 朗读音量（2.9.34）：0.3 / 0.5 / 0.7 / 1.0，走 TTS 的 KEY_PARAM_VOLUME，
+     *  只影响朗读、不动系统媒体音量；默认 0.7，别一开口就震耳朵 */
+    var volume by mutableStateOf(0.7f)
+        private set
+
     /** 定时停止：还剩几分钟（0 = 没设）。到点自动停并清零 */
     var sleepMin by mutableStateOf(0)
         private set
@@ -53,6 +59,13 @@ class Speaker(private val ctx: Context) {
 
     private val main = Handler(Looper.getMainLooper())
     private var lastUtterance = ""
+
+    /* v2.9.34：按「小段」排队，记着现在念到哪一段 —— 改语速/音量时只从这一段开头重念，
+       不用整篇从头再来（长文章 / 整篇今日新闻体验差很多） */
+    private var curParts: List<String> = emptyList()
+    private var curPart = 0
+    @Volatile
+    private var curGen = 0
 
     init {
         tts = TextToSpeech(ctx.applicationContext) { status ->
@@ -78,7 +91,14 @@ class Speaker(private val ctx: Context) {
             }
             runCatching { t.setSpeechRate(rate) }
             t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) = Unit
+                override fun onStart(utteranceId: String?) {
+                    /* 记下现在念到第几段：id 形如 xy-<gen>-<i>，只认当前这一轮 */
+                    val ps = utteranceId?.split("-") ?: return
+                    if (ps.size == 3 && ps[1].toIntOrNull() == curGen) {
+                        val i = ps[2].toIntOrNull() ?: return
+                        main.post { curPart = i }
+                    }
+                }
                 override fun onDone(utteranceId: String?) {
                     /* 只有最后一段念完才算「停了」——中间几段结束时按钮不能弹回去 */
                     if (utteranceId == lastUtterance) {
@@ -87,7 +107,7 @@ class Speaker(private val ctx: Context) {
                 }
                 @Deprecated("老接口也要实现")
                 override fun onError(utteranceId: String?) {
-                    main.post { speaking = false }
+                    if (utteranceId == lastUtterance) main.post { speaking = false }
                 }
             })
         }
@@ -97,19 +117,52 @@ class Speaker(private val ctx: Context) {
         /* 换一篇再念：只掐声音，**别撤定时器** —— 否则先设「30 分钟后停」再点朗读，
            定时器当场就被清了，等于没设（这个顺序差异很容易漏） */
         stopSpeak()
-        val parts = splitForTts(body)
-        parts.forEachIndexed { i, p ->
-            val id = "xy-" + System.currentTimeMillis() + "-" + i
-            if (i == parts.lastIndex) lastUtterance = id
-            t.speak(p, if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, id)
-        }
-        speaking = parts.isNotEmpty()
+        curParts = splitForTts(body)
+        curPart = 0
+        queueParts(0)
     }
 
-    /** 改语速。TTS 引擎没起来时先记着，等第一次 speak 再一起设 */
+    /** 从第 start 段开始排进 TTS 队列（先 QUEUE_FLUSH 清掉旧的）；音量/语速在每段开口前生效 */
+    private fun queueParts(start: Int) {
+        val t = tts ?: return
+        if (start >= curParts.size) { speaking = false; return }
+        val my = ++curGen
+        for (i in start until curParts.size) {
+            val params = Bundle().apply {
+                putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volume)
+            }
+            val id = "xy-$my-$i"
+            if (i == curParts.lastIndex) lastUtterance = id
+            t.speak(curParts[i], if (i == start) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, params, id)
+        }
+        curPart = start
+        speaking = true
+    }
+
+    /** 改语速：立刻生效（从当前小段开头按新语速重念；引擎没起来时先记着） */
     fun updateRate(v: Float) {
-        rate = v.coerceIn(0.5f, 2f)
-        if (ok) runCatching { tts?.setSpeechRate(rate) }
+        val nv = v.coerceIn(0.5f, 2f)
+        if (nv == rate) return
+        rate = nv
+        if (ok) {
+            runCatching { tts?.setSpeechRate(rate) }
+            if (speaking && curParts.isNotEmpty()) queueParts(curPart)
+        }
+    }
+
+    /** 改朗读音量（0.1~1）：只影响 TTS 输出，跟系统媒体音量分开；同样从当前小段立即生效 */
+    fun updateVolume(v: Float) {
+        val nv = v.coerceIn(0.1f, 1f)
+        if (nv == volume) return
+        volume = nv
+        if (ok && speaking && curParts.isNotEmpty()) queueParts(curPart)
+    }
+
+    /** 在 30% / 50% / 70% / 100% 之间循环（给迷你播报条的快捷键用） */
+    fun cycleVolume() {
+        val levels = floatArrayOf(0.3f, 0.5f, 0.7f, 1.0f)
+        val i = levels.indexOfFirst { kotlin.math.abs(it - volume) < 0.01f }
+        updateVolume(levels[(i + 1) % levels.size])
     }
 
     /** 定时停止：min 分钟后自动停（0 = 取消）。睡前听长文用 */
@@ -149,6 +202,8 @@ class Speaker(private val ctx: Context) {
         runCatching { tts?.shutdown() }
         tts = null
         ok = false
+        speaking = false
+        curParts = emptyList()
     }
 }
 

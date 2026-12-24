@@ -3,6 +3,7 @@ package xyz.yihaozhan.app.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,10 +13,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -103,7 +108,8 @@ private object NewsCache {
     var feed: NewsFeed? = null
     var hist: HistData? = null
     val hots: MutableMap<String, HotData> = mutableMapOf()
-    var lastHot: String = "baidu"
+    /* 多选中的源；默认三家同看，切页/刷新保持本次会话里的勾选 */
+    var sel: List<String> = DEFAULT_HOT_SEL
     var at: Long = 0L
 
     fun reset() {
@@ -114,11 +120,34 @@ private object NewsCache {
     }
 }
 
-private val HOT_TABS = listOf(
-    Triple("baidu", "百度热搜", "🔎"),
-    Triple("weibo", "微博热搜", "🌤"),
-    Triple("douyin", "抖音热点", "🎵")
+/* 多源热榜（2.9.34）：8 个源来自 60s API；id 同时是 api/news.php 的 p 参数，与站点 news.js 对齐 */
+private data class HotSource(val id: String, val label: String, val icon: String, val path: String)
+
+private val HOT_SOURCES = listOf(
+    HotSource("baidu", "百度热搜", "🔎", "baidu/hot"),
+    HotSource("weibo", "微博热搜", "🌤", "weibo"),
+    HotSource("douyin", "抖音热点", "🎵", "douyin"),
+    HotSource("zhihu", "知乎热榜", "💡", "zhihu"),
+    HotSource("toutiao", "今日头条", "📰", "toutiao"),
+    HotSource("tieba", "贴吧热议", "💬", "baidu/tieba"),
+    HotSource("itnews", "IT之家", "💻", "it-news"),
+    HotSource("hacker", "Hacker News", "🟠", "hacker-news/top")
 )
+private val HOT_SRC_PATH = HOT_SOURCES.associate { it.id to it.path }
+private const val HOT_LIMIT = 15
+private val DEFAULT_HOT_SEL = listOf("baidu", "weibo", "douyin")
+
+/** 今日新闻朗读的全局状态（2.9.34）：离开新闻页也继续念，迷你条和新闻页共用这份 scope */
+object NewsVoice {
+    /** "all" = 整篇要闻；"item:i" = 第 i 条单条；"" = 没在播 */
+    var scope by mutableStateOf("")
+}
+
+/** 停止新闻朗读：顺手把 scope 清掉，按钮 / 迷你条一起复位 */
+fun stopNewsVoice(spk: Speaker) {
+    spk.stop()
+    NewsVoice.scope = ""
+}
 
 private fun cleanText(s: String?): String =
     (s ?: "").replace(Regex("\\s+"), " ").trim()
@@ -128,10 +157,9 @@ private fun safeUrl(u: String?): String {
     return if (s.startsWith("http://") || s.startsWith("https://")) s else ""
 }
 
-private fun directPath(key: String): String = when (key) {
+private fun directPath(key: String): String = HOT_SRC_PATH[key] ?: when (key) {
     "60s" -> "60s"
     "history" -> "today-in-history"
-    "baidu" -> "baidu/hot"
     else -> key
 }
 
@@ -235,21 +263,45 @@ private fun parseHist(o: JSONObject): HistData {
     return HistData(o.optString("date"), list)
 }
 
-private fun parseHot(o: JSONArray): List<HotItem> {
+/** 热榜/资讯统一成 HotItem：兼容各源不同字段（zhihu/hacker/itnews/ai 各不一样） */
+private fun parseHot(key: String, data: Any?): List<HotItem> {
     val list = ArrayList<HotItem>()
-    for (i in 0 until o.length()) {
-        val x = o.optJSONObject(i) ?: continue
+    if (data is JSONObject && data.optJSONArray("news") != null) {
+        /* AI 资讯：{date, news:[{title, detail, link, source}]} */
+        val arr = data.optJSONArray("news")!!
+        for (i in 0 until arr.length()) {
+            val x = arr.optJSONObject(i) ?: continue
+            val title = cleanText(x.optString("title"))
+            if (title.isEmpty()) continue
+            list.add(HotItem(i + 1, title, cleanText(x.optString("source")), safeUrl(x.optString("link"))))
+            if (list.size >= HOT_LIMIT) break
+        }
+        return list
+    }
+    val arr = data as? JSONArray ?: return list
+    for (i in 0 until arr.length()) {
+        val x = arr.optJSONObject(i) ?: continue
         val title = cleanText(
-            if (x.has("title")) x.optString("title") else x.optString("name")
+            when {
+                x.has("title") -> x.optString("title")
+                x.has("name") -> x.optString("name")
+                else -> x.optString("word")
+            }
         )
         if (title.isEmpty()) continue
-        var sub = ""
-        if (x.has("score_desc")) {
-            sub = cleanText(x.optString("score_desc"))
-        } else if (x.has("hot_value") || x.has("hot")) {
-            val v = if (x.has("hot_value")) x.optLong("hot_value", 0L)
-            else x.optLong("hot", 0L)
-            sub = fmtHotNum(v)
+        val sub = when {
+            x.has("score_desc") -> cleanText(x.optString("score_desc"))
+            x.has("hot_value_desc") -> cleanText(x.optString("hot_value_desc"))
+            x.has("hot_value") -> fmtHotNum(x.optLong("hot_value", 0L))
+            x.has("hot") -> fmtHotNum(x.optLong("hot", 0L))
+            key == "hacker" -> {
+                val by = cleanText(x.optString("author"))
+                x.optLong("score", 0L).toString() + " points" + if (by.isNotBlank()) " · $by" else ""
+            }
+            x.has("score") -> cleanText(x.optString("score"))
+            key == "itnews" && x.optString("created").isNotBlank() ->
+                x.optString("created").drop(5).take(11)
+            else -> ""
         }
         val urlRaw = when {
             x.has("url") -> x.optString("url")
@@ -258,7 +310,7 @@ private fun parseHot(o: JSONArray): List<HotItem> {
         }
         val rank = if (x.optInt("rank", 0) > 0) x.optInt("rank", 0) else i + 1
         list.add(HotItem(rank, title, sub, safeUrl(urlRaw)))
-        if (list.size >= 30) break
+        if (list.size >= HOT_LIMIT) break
     }
     return list
 }
@@ -266,6 +318,7 @@ private fun parseHot(o: JSONArray): List<HotItem> {
 @Composable
 fun NewsScreen(
     base: String,
+    spk: Speaker,
     onOpen: (String) -> Unit,
     onBack: () -> Unit
 ) {
@@ -273,15 +326,12 @@ fun NewsScreen(
     val scope = rememberCoroutineScope()
     val repo = remember(base) { NewsRepo(base) }
 
-    /* 朗读（2.9.33）：复用文章页那套系统 TTS（Speak.kt），不引第三方、不联网。
-       readScope 记当前念的是整篇("all")还是某一条("item:i")，只为了按钮/高亮跟着变。 */
-    val spk = rememberSpeaker()
-    var readScope by remember { mutableStateOf("") }
-
+    /* 朗读（2.9.33，2.9.34 改全局）：spk 由 AppRoot 持有，离开页面 / 切页不会释放 TTS；
+       朗读状态 scope 放在 NewsVoice，迷你条和这里共用。 */
     var feed by remember { mutableStateOf(NewsCache.feed) }
     var hist by remember { mutableStateOf(NewsCache.hist) }
     var hots by remember { mutableStateOf(NewsCache.hots.toMap()) }
-    var hotTab by remember { mutableStateOf(NewsCache.lastHot) }
+    var sel by remember { mutableStateOf(NewsCache.sel) }
     var stamp by remember { mutableStateOf(NewsCache.at) }
     var histOpen by remember { mutableStateOf(false) }
     var reloadKey by remember { mutableStateOf(0) }
@@ -304,7 +354,7 @@ fun NewsScreen(
             f.news.forEachIndexed { i, t -> append(i + 1).append("、").append(t).append("\n") }
             if (f.tip.isNotBlank()) append("每日一句：").append(f.tip)
         }
-        readScope = "all"
+        NewsVoice.scope = "all"
         spk.speak(body)
     }
 
@@ -344,31 +394,35 @@ fun NewsScreen(
         }
     }
 
-    fun loadHot(tab: String) {
-        if (hotBusy[tab] == true) return
-        hotBusy = hotBusy + (tab to true)
-        hotErr = hotErr - tab
+    fun loadHot(id: String) {
+        if (hotBusy[id] == true || HOT_SRC_PATH[id] == null) return
+        hotBusy = hotBusy + (id to true)
+        hotErr = hotErr - id
         scope.launch {
-            val r = repo.load(tab)
-            hotBusy = hotBusy + (tab to false)
-            val arr = r.data as? JSONArray
-            if (arr != null) {
-                val hd = HotData(parseHot(arr), System.currentTimeMillis())
-                hots = hots + (tab to hd)
-                NewsCache.hots[tab] = hd
+            val r = repo.load(id)
+            hotBusy = hotBusy + (id to false)
+            if (r.data != null) {
+                val hd = HotData(parseHot(id, r.data), System.currentTimeMillis())
+                hots = hots + (id to hd)
+                NewsCache.hots[id] = hd
             } else {
-                hotErr = hotErr + (tab to r.err.ifBlank { "fail" })
+                hotErr = hotErr + (id to r.err.ifBlank { "fail" })
             }
         }
     }
 
-    fun selectHot(tab: String) {
-        if (tab == hotTab || HOT_TABS.none { it.first == tab }) return
-        hotTab = tab
-        NewsCache.lastHot = tab
-        if (hots[tab] == null && hotBusy[tab] != true && hotErr[tab] == null) {
-            loadHot(tab)
+    fun toggleHot(id: String) {
+        if (HOT_SRC_PATH[id] == null) return
+        val cur = sel
+        if (id in cur) {
+            if (cur.size <= 1) return
+            sel = cur - id
+            NewsCache.sel = sel
+            return
         }
+        sel = cur + id
+        NewsCache.sel = sel
+        if (hots[id] == null && hotBusy[id] != true) loadHot(id)
     }
 
     fun reload() {
@@ -381,9 +435,9 @@ fun NewsScreen(
         val now = System.currentTimeMillis()
         val expired = stamp > 0L && now - stamp > NEWS_TTL
         if (force || expired) {
+            /* 只有手动刷新才掐断朗读；10 分钟过期自动重拉时，后台正在念的别顺手停掉 */
+            if (force) stopNewsVoice(spk)
             force = false
-            spk.stop()
-            readScope = ""
             NewsCache.reset()
             feed = null
             hist = null
@@ -400,11 +454,13 @@ fun NewsScreen(
         }
         if (feed == null && !feedBusy) {
             loadFeed()
-            delay(350)
+            delay(300)
         }
-        if (hots[hotTab] == null && hotErr[hotTab] == null && hotBusy[hotTab] != true) {
-            loadHot(hotTab)
-            delay(350)
+        sel.forEach { id ->
+            if (hots[id] == null && hotErr[id] == null && hotBusy[id] != true) {
+                loadHot(id)
+                delay(300)
+            }
         }
         if (hist == null && !histBusy) loadHist()
     }
@@ -424,13 +480,12 @@ fun NewsScreen(
                 color = pal.dim,
                 modifier = Modifier.weight(1f)
             )
-            val allPlaying = spk.speaking && readScope == "all"
+            val allPlaying = spk.speaking && NewsVoice.scope == "all"
             val canRead = feed?.news?.isNotEmpty() == true
             IconButton(
                 onClick = {
                     if (allPlaying) {
-                        spk.stop()
-                        readScope = ""
+                        stopNewsVoice(spk)
                     } else {
                         speakAllNews()
                     }
@@ -459,7 +514,7 @@ fun NewsScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    if (readScope == "all") "🔊 朗读中" else "🔊 单条朗读",
+                    if (NewsVoice.scope == "all") "🔊 朗读中" else "🔊 单条朗读",
                     fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = pal.inkA3
                 )
                 VoiceChips(spk)
@@ -473,7 +528,7 @@ fun NewsScreen(
             item(key = "head") {
                 PageHeader(
                     "看看今天",
-                    "每天 60 秒的天下大事、大家正在搜的热榜，还有历史上的今天。只看看标题，点一条再去原文细读；内容直接来自网上的公开接口，本站不保存。",
+                    "每天 60 秒的天下大事、几个平台的实时热榜，还有历史上的今天。只看看标题，点一条再去原文细读；内容直接来自网上的公开接口，本站不保存。",
                     eyebrow = "News · 今日新闻",
                     inset = 0.dp,
                     side = {
@@ -510,7 +565,7 @@ fun NewsScreen(
                         f.news.isEmpty() -> NewsEmpty("fail") { loadFeed() }
                         else -> {
                             f.news.forEachIndexed { i, t ->
-                                val oneOn = spk.speaking && readScope == "item:$i"
+                                val oneOn = spk.speaking && NewsVoice.scope == "item:$i"
                                 Row(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
                                     Text(
                                         if (i < 9) "0" + (i + 1) else "" + (i + 1),
@@ -532,10 +587,9 @@ fun NewsScreen(
                                             .clip(RoundedCornerShape(8.dp))
                                             .clickable {
                                                 if (oneOn) {
-                                                    spk.stop()
-                                                    readScope = ""
+                                                    stopNewsVoice(spk)
                                                 } else {
-                                                    readScope = "item:$i"
+                                                    NewsVoice.scope = "item:$i"
                                                     spk.speak(t)
                                                 }
                                             }
@@ -624,33 +678,42 @@ fun NewsScreen(
                 }
             }
 
-            item(key = "hot") {
-                val cur = hots[hotTab]
-                val err = hotErr[hotTab]
+            item(key = "hot-head") {
                 NewsSectionCard(
-                    "🔥 热搜榜",
+                    "🔥 热榜 · 多源同看",
+                    "点选新闻源可多选，同时看多家（已选 ${sel.size} / ${HOT_SOURCES.size}）"
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        HOT_SOURCES.forEach { s ->
+                            HeadPill("${s.icon} ${s.label}", active = s.id in sel) {
+                                toggleHot(s.id)
+                            }
+                        }
+                    }
+                }
+            }
+
+            /* 每个选中的源单独一张卡，上下排开同时看（2.9.34） */
+            items(sel, key = { id -> "hot-$id" }) { id ->
+                val s = HOT_SOURCES.firstOrNull { it.id == id } ?: return@items
+                val cur = hots[id]
+                val err = hotErr[id]
+                NewsSectionCard(
+                    "${s.icon} ${s.label}",
                     if (cur != null && cur.at > 0) {
                         "看个热闹 · " + hhmmss(cur.at) + " 拉的"
                     } else "大家正在搜什么"
                 ) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        HOT_TABS.forEach { t ->
-                            HeadPill("${t.third} ${t.second}", active = t.first == hotTab) {
-                                selectHot(t.first)
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(11.dp))
                     when {
                         cur == null -> {
-                            if (err != null) NewsEmpty(err) { loadHot(hotTab) }
+                            if (err != null) NewsEmpty(err) { loadHot(id) }
                             else NewsPlaceholder(8)
                         }
-                        cur.list.isEmpty() -> NewsEmpty("fail") { loadHot(hotTab) }
+                        cur.list.isEmpty() -> NewsEmpty("fail") { loadHot(id) }
                         else -> {
                             cur.list.forEach { it ->
                                 Row(
@@ -760,5 +823,84 @@ private fun NewsEmpty(err: String, onRetry: () -> Unit) {
             modifier = Modifier.padding(top = 6.dp, bottom = 8.dp)
         )
         HeadPill("\u21BB \u518D\u8BD5\u4E00\u6B21") { onRetry() }
+    }
+}
+
+/**
+ * 离开新闻页后的迷你播报条（2.9.34）：贴在底栏上方（同 MiniMusicBar）。
+ * 新闻朗读的 TTS 升到 AppRoot 级别，切页不会停止；这里给三个快捷动作：
+ * 点整条回新闻页 / 点 🔊 循环音量（30→50→70→100%）/ 点停止。
+ */
+@Composable
+fun MiniNewsBar(spk: Speaker, onOpen: () -> Unit, navPad: Boolean = false) {
+    if (!spk.speaking) return
+    val pal = LocalXyPal.current
+    val sc = NewsVoice.scope
+    val sub = when {
+        sc.startsWith("item:") ->
+            "正在朗读第 " + ((sc.removePrefix("item:").toIntOrNull() ?: 0) + 1) + " 条 · 今日新闻"
+        sc == "all" -> "正在播报今日要闻 · 切页也能听"
+        else -> "正在播报今日新闻"
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .then(if (navPad) Modifier.navigationBarsPadding() else Modifier)
+            .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 4.dp)
+            .height(52.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(pal.bgSoft.copy(alpha = 0.94f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { onOpen() }
+            .padding(start = 12.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("📰", fontSize = 18.sp)
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                "今日新闻",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = pal.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                sub,
+                fontSize = 11.sp,
+                color = pal.mute,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Box(
+            Modifier
+                .clip(RoundedCornerShape(99.dp))
+                .background(pal.glassHi)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { spk.cycleVolume() }
+                .padding(horizontal = 9.dp, vertical = 5.dp)
+        ) {
+            Text("🔊 " + ((spk.volume * 100).toInt()) + "%", fontSize = 11.sp, color = pal.dim)
+        }
+        Spacer(Modifier.width(4.dp))
+        Box(
+            Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(pal.glassHi)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { stopNewsVoice(spk) },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Rounded.StopCircle, "停止播报", Modifier.size(18.dp), tint = pal.inkA1)
+        }
     }
 }
