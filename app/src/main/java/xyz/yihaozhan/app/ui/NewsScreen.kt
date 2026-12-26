@@ -6,6 +6,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -39,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,6 +53,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import xyz.yihaozhan.app.data.Prefs
 import xyz.yihaozhan.app.reader.data.net.Http
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -75,6 +78,31 @@ private data class NewsFeed(
     val news: List<String> = emptyList()
 )
 
+/** 2.9.38：要闻列表的一条 —— 60s 要闻只有标题；Horizon 速递带原文链接 + 来源小字 */
+private data class FeedEntry(
+    val title: String = "",
+    val url: String = "",
+    val sub: String = ""
+)
+
+private fun titleKey(t: String): String = cleanText(t).replace(Regex("\\s+"), "").lowercase()
+
+/** 2.9.38：展示列表 = 60s 要闻 + Horizon 速递（去重）补到 cnt 条 */
+private fun feedEntries(f: NewsFeed, extra: List<HotItem>?, cnt: Int): List<FeedEntry> {
+    val out = ArrayList<FeedEntry>()
+    f.news.forEach { out.add(FeedEntry(it)) }
+    if (out.size < cnt && !extra.isNullOrEmpty()) {
+        val seen = f.news.map { titleKey(it) }.toHashSet()
+        for (x in extra) {
+            val k = titleKey(x.title)
+            if (k.isEmpty() || !seen.add(k)) continue
+            out.add(FeedEntry(x.title, x.url, x.sub))
+            if (out.size >= cnt) break
+        }
+    }
+    return if (out.size > cnt) out.subList(0, cnt).toList() else out
+}
+
 private data class HotItem(
     val n: Int = 0,
     val title: String = "",
@@ -96,6 +124,8 @@ private data class NewsResult(
 /** 内存缓存，不落盘 */
 private object NewsCache {
     var feed: NewsFeed? = null
+    /** 2.9.38：要闻补源（Horizon 每日速递，去重后的条目） */
+    var feedHz: List<HotItem>? = null
     val hots: MutableMap<String, HotData> = mutableMapOf()
     /* 多选中的源；默认三家同看，切页/刷新保持本次会话里的勾选 */
     var sel: List<String> = DEFAULT_HOT_SEL
@@ -103,6 +133,7 @@ private object NewsCache {
 
     fun reset() {
         feed = null
+        feedHz = null
         hots.clear()
         at = 0L
     }
@@ -227,17 +258,14 @@ private fun stripHtml(s: String): String = cleanText(
 )
 
 /**
- * Horizon 每日速递（2.9.36）：Atom 最新一条 entry 的正文 HTML → {date, news:[{title, source, link}]}
- * （形状与旧「AI 资讯」一致，parseHot 直接能吃）。每条 = 分类 + 标题（原文链接）+ AI 评分 + 来源时间。
+ * Horizon 单条 entry 的正文 HTML → 新闻条目（分类 + 标题 + 原文链接 + AI 评分 + 来源时间）。
+ * 2.9.36 热榜卡片用第 1 条；2.9.38 今日要闻补源把所有 entry 摊平复用这个。
  */
-private fun parseHorizonFeed(xml: String): JSONObject? {
-    val entry = Regex("<entry>(.*?)</entry>", RegexOption.DOT_MATCHES_ALL)
-        .find(xml)?.groupValues?.get(1) ?: return null
-    val date = Regex("(\\d{4}-\\d{2}-\\d{2})").find(entry)?.groupValues?.get(1).orEmpty()
+private fun parseHorizonEntryNews(entry: String): List<HotItem> {
     val content = Regex("<content[^>]*>\\s*<!\\[CDATA\\[(.*?)\\]\\]>\\s*</content>", RegexOption.DOT_MATCHES_ALL)
-        .find(entry)?.groupValues?.get(1) ?: return null
+        .find(entry)?.groupValues?.get(1) ?: return emptyList()
     val heads = Regex("<(h2|h3)[^>]*>(.*?)</\\1>", RegexOption.DOT_MATCHES_ALL).findAll(content).toList()
-    val news = ArrayList<JSONObject>()
+    val news = ArrayList<HotItem>()
     var cat = ""
     for ((i, m) in heads.withIndex()) {
         val inner = m.groupValues[2]
@@ -255,14 +283,45 @@ private fun parseHorizonFeed(xml: String): JSONObject? {
         val sub = listOf(cat, if (score.isNotBlank()) "⭐ $score/10" else "", time)
             .filter { it.isNotBlank() }.joinToString(" · ")
         news.add(
-            JSONObject()
-                .put("title", title)
-                .put("source", sub)
-                .put("link", safeUrl((a?.groupValues?.get(1) ?: "").replace("&amp;", "&")))
+            HotItem(
+                n = news.size + 1,
+                title = title,
+                sub = sub,
+                url = safeUrl((a?.groupValues?.get(1) ?: "").replace("&amp;", "&"))
+            )
         )
     }
+    return news
+}
+
+/**
+ * Horizon 每日速递（2.9.36）：Atom 最新一条 entry → {date, news:[{title, source, link}]}
+ * （形状与旧「AI 资讯」一致，parseHot 直接能吃）。
+ */
+private fun parseHorizonFeed(xml: String): JSONObject? {
+    val entry = Regex("<entry>(.*?)</entry>", RegexOption.DOT_MATCHES_ALL)
+        .find(xml)?.groupValues?.get(1) ?: return null
+    val date = Regex("(\\d{4}-\\d{2}-\\d{2})").find(entry)?.groupValues?.get(1).orEmpty()
+    val news = parseHorizonEntryNews(entry)
     if (news.isEmpty()) return null
-    return JSONObject().put("date", date).put("news", JSONArray(news))
+    val arr = JSONArray()
+    news.forEach { x -> arr.put(JSONObject().put("title", x.title).put("source", x.sub).put("link", x.url)) }
+    return JSONObject().put("date", date).put("news", arr)
+}
+
+/** 2.9.38：今日要闻补源 —— 把 feed 里所有 entry 摊平（按标题去重），最多 20 条 */
+private fun parseHorizonAll(xml: String): List<HotItem> {
+    val out = ArrayList<HotItem>()
+    val seen = HashSet<String>()
+    for (m in Regex("<entry>(.*?)</entry>", RegexOption.DOT_MATCHES_ALL).findAll(xml)) {
+        for (x in parseHorizonEntryNews(m.groupValues[1])) {
+            val k = titleKey(x.title)
+            if (k.isEmpty() || !seen.add(k)) continue
+            out.add(x)
+            if (out.size >= 20) return out
+        }
+    }
+    return out
 }
 
 private suspend fun loadHorizon(): NewsResult {
@@ -272,10 +331,21 @@ private suspend fun loadHorizon(): NewsResult {
     return NewsResult(obj, "")
 }
 
+/** 2.9.38：要闻补源拉取（同 HZ_FEED，不经过同源代理） */
+private suspend fun loadHorizonAll(): NewsResult {
+    val (st, txt) = httpText(HZ_FEED)
+    if (st != 200 || txt.isBlank()) return NewsResult(null, "fail")
+    val list = parseHorizonAll(txt)
+    if (list.isEmpty()) return NewsResult(null, "fail")
+    return NewsResult(list, "")
+}
+
 /** 拉一个源：先同源代理，再直连 60s（WhatsHot RSS 源只走同源代理；Horizon 直接拉 GitHub Pages 的 Atom） */
 private class NewsRepo(private val base: String) {
 
     var proxyDead: Boolean = false
+
+    suspend fun loadHzExtra(): NewsResult = loadHorizonAll()
 
     suspend fun load(key: String, ws: Boolean = false, hz: Boolean = false): NewsResult {
         if (hz) return loadHorizon()
@@ -392,6 +462,8 @@ fun NewsScreen(
     val pal = LocalXyPal.current
     val scope = rememberCoroutineScope()
     val repo = remember(base) { NewsRepo(base) }
+    val ctx = LocalContext.current
+    val prefs = remember { Prefs.of(ctx) }
 
     /* 朗读（2.9.33，2.9.34 改全局）：spk 由 AppRoot 持有，离开页面 / 切页不会释放 TTS；
        朗读状态 scope 放在 NewsVoice，迷你条和这里共用。 */
@@ -405,16 +477,22 @@ fun NewsScreen(
     var feedBusy by remember { mutableStateOf(false) }
     var hotErr by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var hotBusy by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+    /* 2.9.38：要闻补源（Horizon 每日速递，选 20 / 30 条时才拉） */
+    var hzExtra by remember { mutableStateOf(NewsCache.feedHz) }
+    var hzBusy by remember { mutableStateOf(false) }
+    var hzErr by remember { mutableStateOf(false) }
 
-    /* 整篇朗读：日期开场 + 逐条要闻 + 每日一句（拼成纯文本交给系统 TTS） */
+    /* 整篇朗读：日期开场 + 逐条要闻 + 每日一句（拼成纯文本交给系统 TTS）；
+       2.9.38：按当前展示条数念（15 / 20 / 30，含 Horizon 补源） */
     fun speakAllNews() {
         val f = feed ?: return
         if (f.news.isEmpty()) return
+        val entries = feedEntries(f, hzExtra, prefs.newsCnt)
         val body = buildString {
             append("今日要闻")
             if (f.date.isNotBlank()) append("，").append(f.date)
             append("。\n")
-            f.news.forEachIndexed { i, t -> append(i + 1).append("、").append(t).append("\n") }
+            entries.forEachIndexed { i, e -> append(i + 1).append("、").append(e.title).append("\n") }
             if (f.tip.isNotBlank()) append("每日一句：").append(f.tip)
         }
         NewsVoice.scope = "all"
@@ -435,6 +513,25 @@ fun NewsScreen(
                 NewsCache.feed = f
             } else {
                 feedErr = r.err.ifBlank { "fail" }
+            }
+        }
+    }
+
+    /* 2.9.38：要闻补源（Horizon 全部 entry 摊平去重，最多 20 条） */
+    fun loadHzExtra() {
+        if (hzBusy) return
+        hzBusy = true
+        hzErr = false
+        scope.launch {
+            val r = repo.loadHzExtra()
+            hzBusy = false
+            @Suppress("UNCHECKED_CAST")
+            val items = r.data as? List<HotItem>
+            if (!items.isNullOrEmpty()) {
+                hzExtra = items
+                NewsCache.feedHz = items
+            } else {
+                hzErr = true
             }
         }
     }
@@ -490,6 +587,8 @@ fun NewsScreen(
             force = false
             NewsCache.reset()
             feed = null
+            hzExtra = null
+            hzErr = false
             hots = emptyMap()
             feedErr = ""
             hotErr = emptyMap()
@@ -501,6 +600,11 @@ fun NewsScreen(
         }
         if (feed == null && !feedBusy) {
             loadFeed()
+            delay(300)
+        }
+        /* 选了 20 / 30 条：紧跟要闻之后补拉 Horizon 速递 */
+        if (prefs.newsCnt > 15 && hzExtra == null && !hzBusy && !hzErr) {
+            loadHzExtra()
             delay(300)
         }
         sel.forEach { id ->
@@ -610,36 +714,65 @@ fun NewsScreen(
                         f == null -> if (fe.isNotEmpty()) NewsEmpty(fe) { loadFeed() } else NewsPlaceholder(8)
                         f.news.isEmpty() -> NewsEmpty("fail") { loadFeed() }
                         else -> {
-                            f.news.forEachIndexed { i, t ->
-                                val oneOn = spk.speaking && NewsVoice.scope == "item:$i"
-                                Row(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
-                                    Text(
-                                        if (i < 9) "0" + (i + 1) else "" + (i + 1),
-                                        fontSize = 11.5.sp, fontWeight = FontWeight.Bold,
-                                        color = if (i < 3) pal.inkA1 else pal.mute,
-                                        modifier = Modifier.width(24.dp)
+                            val cnt = prefs.newsCnt
+                            val entries = feedEntries(f, hzExtra, cnt)
+                            val extraShown = (entries.size - f.news.size).coerceAtLeast(0)
+                            /* 2.9.38：条数胶囊（15 / 20 / 30；60s 只给 15 条，多的用 Horizon 速递补） */
+                            Row(
+                                Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                listOf(15, 20, 30).forEach { n ->
+                                    HeadPill("$n 条", active = cnt == n) {
+                                        if (cnt != n) {
+                                            if (spk.speaking && NewsVoice.scope == "all") stopNewsVoice(spk)
+                                            prefs.updateNewsCnt(n)
+                                            if (n > 15 && hzExtra == null && !hzBusy && !hzErr) loadHzExtra()
+                                        }
+                                    }
+                                }
+                                Text(
+                                    "共 ${entries.size} 条",
+                                    fontSize = 11.sp, color = pal.mute,
+                                    modifier = Modifier.padding(start = 2.dp)
+                                )
+                            }
+                            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                                if (maxWidth >= 600.dp) {
+                                    /* 宽屏（平板 / 横屏）两列：单数序号在左、双数在右，跟网页版一致 */
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                        Column(Modifier.weight(1f)) {
+                                            entries.forEachIndexed { i, e -> if (i % 2 == 0) FeedItemRow(i, e, spk, onOpen) }
+                                        }
+                                        Column(Modifier.weight(1f)) {
+                                            entries.forEachIndexed { i, e -> if (i % 2 == 1) FeedItemRow(i, e, spk, onOpen) }
+                                        }
+                                    }
+                                } else {
+                                    Column(Modifier.fillMaxWidth()) {
+                                        entries.forEachIndexed { i, e -> FeedItemRow(i, e, spk, onOpen) }
+                                    }
+                                }
+                            }
+                            if (cnt > 15) {
+                                Spacer(Modifier.height(6.dp))
+                                when {
+                                    hzErr && extraShown == 0 -> Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            "Horizon 速递没拉到，现在只有 ${entries.size} 条",
+                                            fontSize = 11.sp, color = pal.mute
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        HeadPill("↻ 重试") { loadHzExtra() }
+                                    }
+                                    hzExtra == null -> Text(
+                                        "⏳ 正在补 Horizon 速递…",
+                                        fontSize = 11.sp, color = pal.mute
                                     )
-                                    Text(
-                                        t, fontSize = 13.5.sp, lineHeight = 21.sp,
-                                        color = if (oneOn) pal.inkA1 else pal.text,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Text(
-                                        if (oneOn) "⏹" else "🔊",
-                                        fontSize = 12.sp,
-                                        color = if (oneOn) pal.inkA3 else pal.mute,
-                                        modifier = Modifier
-                                            .padding(start = 6.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .clickable {
-                                                if (oneOn) {
-                                                    stopNewsVoice(spk)
-                                                } else {
-                                                    NewsVoice.scope = "item:$i"
-                                                    spk.speak(t)
-                                                }
-                                            }
-                                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                                    extraShown > 0 -> Text(
+                                        "第 ${f.news.size + 1} 条起来自 Horizon 每日速递（共补 $extraShown 条），点标题看原文",
+                                        fontSize = 11.sp, lineHeight = 17.sp, color = pal.mute
                                     )
                                 }
                             }
@@ -748,6 +881,54 @@ fun NewsScreen(
                 )
             }
         }
+    }
+}
+
+/** 2.9.38：要闻列表的一条（60s 要闻只有标题；Horizon 速递带原文链接 + 来源小字，点标题开原文） */
+@Composable
+private fun FeedItemRow(idx: Int, e: FeedEntry, spk: Speaker, onOpen: (String) -> Unit) {
+    val pal = LocalXyPal.current
+    val oneOn = spk.speaking && NewsVoice.scope == "item:$idx"
+    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+        Text(
+            if (idx < 9) "0" + (idx + 1) else "" + (idx + 1),
+            fontSize = 11.5.sp, fontWeight = FontWeight.Bold,
+            color = if (idx < 3) pal.inkA1 else pal.mute,
+            modifier = Modifier.width(24.dp)
+        )
+        Column(
+            Modifier.weight(1f).then(
+                if (e.url.isNotBlank()) Modifier.clickable { onOpen(e.url) } else Modifier
+            )
+        ) {
+            Text(
+                e.title, fontSize = 13.5.sp, lineHeight = 21.sp,
+                color = if (oneOn || e.url.isNotBlank()) pal.inkA1 else pal.text
+            )
+            if (e.sub.isNotBlank()) {
+                Text(
+                    e.sub, fontSize = 10.5.sp, color = pal.mute,
+                    modifier = Modifier.padding(top = 1.dp)
+                )
+            }
+        }
+        Text(
+            if (oneOn) "⏹" else "🔊",
+            fontSize = 12.sp,
+            color = if (oneOn) pal.inkA3 else pal.mute,
+            modifier = Modifier
+                .padding(start = 6.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable {
+                    if (oneOn) {
+                        stopNewsVoice(spk)
+                    } else {
+                        NewsVoice.scope = "item:$idx"
+                        spk.speak(e.title)
+                    }
+                }
+                .padding(horizontal = 5.dp, vertical = 2.dp)
+        )
     }
 }
 

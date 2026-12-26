@@ -244,6 +244,20 @@ class Prefs private constructor(ctx: Context) {
         sp.edit().putInt("cardDensity", cardDensity).apply()
     }
 
+    /**
+     * 今日要闻显示条数（2.9.38）：15 / 20 / 30，默认 30。
+     * 60s 每天只给 15 条，多出来的用 Horizon 每日速递补（只是显示偏好，不存新闻内容）。
+     */
+    var newsCnt by mutableStateOf(
+        sp.getInt("newsCnt", 30).let { if (it == 15 || it == 20 || it == 30) it else 30 }
+    )
+        private set
+
+    fun updateNewsCnt(v: Int) {
+        newsCnt = if (v == 15 || v == 20 || v == 30) v else 30
+        sp.edit().putInt("newsCnt", newsCnt).apply()
+    }
+
     /** 空间模块：本机单独调过就写这一份；传空 = 清掉、回到跟后台默认 */
     fun updateSpaceModules(v: List<String>) {
         spaceModules = v.joinToString(",")
