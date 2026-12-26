@@ -64,6 +64,7 @@ import java.util.Locale
 
 private const val NEWS_TTL = 10 * 60 * 1000L
 private const val NEWS_SRC = "https://60s.viki.moe/v2/"
+private const val HZ_FEED = "https://thysrael.github.io/Horizon/feed-zh.xml"
 
 private data class NewsFeed(
     val date: String = "",
@@ -95,7 +96,8 @@ private data class HotItem(
 
 private data class HotData(
     val list: List<HotItem> = emptyList(),
-    val at: Long = 0L
+    val at: Long = 0L,
+    val meta: String = ""
 )
 
 private data class NewsResult(
@@ -121,13 +123,15 @@ private object NewsCache {
 }
 
 /* 多源热榜（2.9.34）：8 个源来自 60s API；id 同时是 api/news.php 的 p 参数，与站点 news.js 对齐。
-   2.9.35：加 6 个 WhatsHot（whatshot.top，MIT）聚合源，走 api/news.php?ws=<id>（RSS 无 CORS，只走同源代理） */
+   2.9.35：加 6 个 WhatsHot（whatshot.top，MIT）聚合源，走 api/news.php?ws=<id>（RSS 无 CORS，只走同源代理）。
+   2.9.36：加 Horizon（thysrael.github.io/Horizon，MIT）AI 每日速递，直接拉 GitHub Pages 的 Atom（CORS 全开）。 */
 private data class HotSource(
     val id: String,
     val label: String,
     val icon: String,
     val path: String,
-    val ws: Boolean = false
+    val ws: Boolean = false,
+    val hz: Boolean = false
 )
 
 private val HOT_SOURCES = listOf(
@@ -144,7 +148,8 @@ private val HOT_SOURCES = listOf(
     HotSource("github", "GitHub 日榜", "🐙", "", true),
     HotSource("juejin", "稀土掘金", "⛏️", "", true),
     HotSource("v2ex", "V2EX", "🌐", "", true),
-    HotSource("bilibili", "哔哩哔哩", "📺", "", true)
+    HotSource("bilibili", "哔哩哔哩", "📺", "", true),
+    HotSource("horizon", "Horizon 速递", "🌅", "", hz = true)
 )
 private val HOT_SRC_PATH = HOT_SOURCES.associate { it.id to it.path }
 private val HOT_SRC_WS = HOT_SOURCES.filter { it.ws }.map { it.id }.toSet()
@@ -215,12 +220,80 @@ private suspend fun httpJson(url: String): Pair<Int, JSONObject?> =
         }
     }
 
-/** 拉一个源：先同源代理，再直连 60s（WhatsHot RSS 源只走同源代理，没有直连兜底） */
+private suspend fun httpText(url: String): Pair<Int, String> =
+    withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder().url(url)
+                .header("Accept", "application/atom+xml, application/xml, text/xml").build()
+            Http.client.newCall(req).execute().use { resp ->
+                resp.code to resp.body?.string().orEmpty()
+            }
+        } catch (e: Exception) {
+            0 to ""
+        }
+    }
+
+/** 去掉 HTML 标签 + 常见实体，压成一行纯文本 */
+private fun stripHtml(s: String): String = cleanText(
+    s.replace(Regex("<[^>]+>"), " ")
+        .replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+        .replace("&quot;", "\"").replace("&#39;", "'").replace("&apos;", "'")
+        .replace("&nbsp;", " ")
+)
+
+/**
+ * Horizon 每日速递（2.9.36）：Atom 最新一条 entry 的正文 HTML → {date, news:[{title, source, link}]}
+ * （形状与旧「AI 资讯」一致，parseHot 直接能吃）。每条 = 分类 + 标题（原文链接）+ AI 评分 + 来源时间。
+ */
+private fun parseHorizonFeed(xml: String): JSONObject? {
+    val entry = Regex("<entry>(.*?)</entry>", RegexOption.DOT_MATCHES_ALL)
+        .find(xml)?.groupValues?.get(1) ?: return null
+    val date = Regex("(\\d{4}-\\d{2}-\\d{2})").find(entry)?.groupValues?.get(1).orEmpty()
+    val content = Regex("<content[^>]*>\\s*<!\\[CDATA\\[(.*?)\\]\\]>\\s*</content>", RegexOption.DOT_MATCHES_ALL)
+        .find(entry)?.groupValues?.get(1) ?: return null
+    val heads = Regex("<(h2|h3)[^>]*>(.*?)</\\1>", RegexOption.DOT_MATCHES_ALL).findAll(content).toList()
+    val news = ArrayList<JSONObject>()
+    var cat = ""
+    for ((i, m) in heads.withIndex()) {
+        val inner = m.groupValues[2]
+        if (m.groupValues[1] == "h2") {
+            cat = stripHtml(inner)
+            continue
+        }
+        val a = Regex("<a[^>]*href=\"([^\"]*)\"[^>]*>(.*?)</a>", RegexOption.DOT_MATCHES_ALL).find(inner)
+        val title = cleanText(stripHtml(a?.groupValues?.get(2) ?: inner)).replace(Regex("\\s*⭐.*$"), "")
+        if (title.isBlank()) continue
+        val score = Regex("(\\d+(?:\\.\\d+)?)\\s*/\\s*10").find(stripHtml(inner))?.groupValues?.get(1).orEmpty()
+        val blockEnd = if (i + 1 < heads.size) heads[i + 1].range.first else content.length
+        val block = content.substring(m.range.last + 1, blockEnd)
+        val time = Regex("\\d+月\\d+日\\s*\\d{1,2}:\\d{2}").find(stripHtml(block))?.value.orEmpty()
+        val sub = listOf(cat, if (score.isNotBlank()) "⭐ $score/10" else "", time)
+            .filter { it.isNotBlank() }.joinToString(" · ")
+        news.add(
+            JSONObject()
+                .put("title", title)
+                .put("source", sub)
+                .put("link", safeUrl((a?.groupValues?.get(1) ?: "").replace("&amp;", "&")))
+        )
+    }
+    if (news.isEmpty()) return null
+    return JSONObject().put("date", date).put("news", JSONArray(news))
+}
+
+private suspend fun loadHorizon(): NewsResult {
+    val (st, txt) = httpText(HZ_FEED)
+    if (st != 200 || txt.isBlank()) return NewsResult(null, "fail")
+    val obj = parseHorizonFeed(txt) ?: return NewsResult(null, "fail")
+    return NewsResult(obj, "")
+}
+
+/** 拉一个源：先同源代理，再直连 60s（WhatsHot RSS 源只走同源代理；Horizon 直接拉 GitHub Pages 的 Atom） */
 private class NewsRepo(private val base: String) {
 
     var proxyDead: Boolean = false
 
-    suspend fun load(key: String, ws: Boolean = false): NewsResult {
+    suspend fun load(key: String, ws: Boolean = false, hz: Boolean = false): NewsResult {
+        if (hz) return loadHorizon()
         if (!proxyDead && base.isNotBlank()) {
             val url = base + (if (ws) "/api/news.php?ws=" else "/api/news.php?p=") +
                 android.net.Uri.encode(key)
@@ -426,10 +499,15 @@ fun NewsScreen(
         hotBusy = hotBusy + (id to true)
         hotErr = hotErr - id
         scope.launch {
-            val r = repo.load(id, id in HOT_SRC_WS)
+            val r = repo.load(id, id in HOT_SRC_WS, id == "horizon")
             hotBusy = hotBusy + (id to false)
             if (r.data != null) {
-                val hd = HotData(parseHot(id, r.data), System.currentTimeMillis())
+                val list = parseHot(id, r.data)
+                val meta = if (id == "horizon") {
+                    val d = (r.data as? JSONObject)?.optString("date").orEmpty()
+                    (if (d.isNotBlank()) "$d · " else "") + "AI 精选 ${list.size} 条"
+                } else ""
+                val hd = HotData(list, System.currentTimeMillis(), meta)
                 hots = hots + (id to hd)
                 NewsCache.hots[id] = hd
             } else {
@@ -555,7 +633,7 @@ fun NewsScreen(
             item(key = "head") {
                 PageHeader(
                     "看看今天",
-                    "每天 60 秒的天下大事、几个平台的实时热榜，还有历史上的今天。只看看标题，点一条再去原文细读；内容直接来自网上的公开接口，本站不保存。",
+                    "每天 60 秒的天下大事、几个平台的实时热榜、Horizon 的 AI 每日精选，还有历史上的今天。只看看标题，点一条再去原文细读；内容直接来自网上的公开接口，本站不保存。",
                     eyebrow = "News · 今日新闻",
                     inset = 0.dp,
                     side = {
@@ -565,7 +643,7 @@ fun NewsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                "📡 来自 60s / WhatsHot · " +
+                                "📡 来自 60s / WhatsHot / Horizon · " +
                                     if (stamp > 0) "更新于 " + hhmmss(stamp) else "不存本站",
                                 fontSize = 11.5.sp, color = pal.mute
                             )
@@ -731,9 +809,12 @@ fun NewsScreen(
                 val err = hotErr[id]
                 NewsSectionCard(
                     "${s.icon} ${s.label}",
-                    if (cur != null && cur.at > 0) {
-                        "看个热闹 · " + hhmmss(cur.at) + " 拉的"
-                    } else "大家正在搜什么"
+                    when {
+                        cur != null && cur.at > 0 ->
+                            if (cur.meta.isNotBlank()) cur.meta else "看个热闹 · " + hhmmss(cur.at) + " 拉的"
+                        s.hz -> "AI 每日精选"
+                        else -> "大家正在搜什么"
+                    }
                 ) {
                     when {
                         cur == null -> {
@@ -784,7 +865,7 @@ fun NewsScreen(
 
             item(key = "foot") {
                 Text(
-                    "新闻标题、热榜与历史上的今天来自 60s API 与 WhatsHot 公开接口（均 MIT），本站只做展示、不在本站存储；标题与链接版权归原平台所有。",
+                    "新闻标题、热榜与历史上的今天来自 60s API、WhatsHot 与 Horizon 公开接口（均 MIT），本站只做展示、不在本站存储；标题与链接版权归原平台所有。",
                     fontSize = 11.sp, lineHeight = 17.sp, color = pal.mute,
                     modifier = Modifier.padding(top = 16.dp)
                 )
