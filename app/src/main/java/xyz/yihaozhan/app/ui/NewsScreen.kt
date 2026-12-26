@@ -75,18 +75,6 @@ private data class NewsFeed(
     val news: List<String> = emptyList()
 )
 
-private data class HistItem(
-    val year: String = "",
-    val title: String = "",
-    val desc: String = "",
-    val link: String = ""
-)
-
-private data class HistData(
-    val date: String = "",
-    val items: List<HistItem> = emptyList()
-)
-
 private data class HotItem(
     val n: Int = 0,
     val title: String = "",
@@ -108,7 +96,6 @@ private data class NewsResult(
 /** 内存缓存，不落盘 */
 private object NewsCache {
     var feed: NewsFeed? = null
-    var hist: HistData? = null
     val hots: MutableMap<String, HotData> = mutableMapOf()
     /* 多选中的源；默认三家同看，切页/刷新保持本次会话里的勾选 */
     var sel: List<String> = DEFAULT_HOT_SEL
@@ -116,7 +103,6 @@ private object NewsCache {
 
     fun reset() {
         feed = null
-        hist = null
         hots.clear()
         at = 0L
     }
@@ -178,7 +164,6 @@ private fun safeUrl(u: String?): String {
 
 private fun directPath(key: String): String = HOT_SRC_PATH[key] ?: when (key) {
     "60s" -> "60s"
-    "history" -> "today-in-history"
     else -> key
 }
 
@@ -343,24 +328,6 @@ private fun parseFeed(o: JSONObject): NewsFeed {
     )
 }
 
-private fun parseHist(o: JSONObject): HistData {
-    val list = ArrayList<HistItem>()
-    val arr = o.optJSONArray("items")
-    if (arr != null) {
-        for (i in 0 until arr.length()) {
-            val x = arr.optJSONObject(i) ?: continue
-            val it = HistItem(
-                year = x.optString("year"),
-                title = cleanText(x.optString("title")),
-                desc = cleanText(x.optString("description")),
-                link = safeUrl(x.optString("link"))
-            )
-            if (it.title.isNotEmpty()) list.add(it)
-        }
-    }
-    return HistData(o.optString("date"), list)
-}
-
 /** 热榜/资讯统一成 HotItem：兼容各源不同字段（zhihu/hacker/itnews/ai 各不一样） */
 private fun parseHot(key: String, data: Any?): List<HotItem> {
     val list = ArrayList<HotItem>()
@@ -429,17 +396,13 @@ fun NewsScreen(
     /* 朗读（2.9.33，2.9.34 改全局）：spk 由 AppRoot 持有，离开页面 / 切页不会释放 TTS；
        朗读状态 scope 放在 NewsVoice，迷你条和这里共用。 */
     var feed by remember { mutableStateOf(NewsCache.feed) }
-    var hist by remember { mutableStateOf(NewsCache.hist) }
     var hots by remember { mutableStateOf(NewsCache.hots.toMap()) }
     var sel by remember { mutableStateOf(NewsCache.sel) }
     var stamp by remember { mutableStateOf(NewsCache.at) }
-    var histOpen by remember { mutableStateOf(false) }
     var reloadKey by remember { mutableStateOf(0) }
     var force by remember { mutableStateOf(false) }
     var feedErr by remember { mutableStateOf("") }
-    var histErr by remember { mutableStateOf("") }
     var feedBusy by remember { mutableStateOf(false) }
-    var histBusy by remember { mutableStateOf(false) }
     var hotErr by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var hotBusy by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
 
@@ -472,24 +435,6 @@ fun NewsScreen(
                 NewsCache.feed = f
             } else {
                 feedErr = r.err.ifBlank { "fail" }
-            }
-        }
-    }
-
-    fun loadHist() {
-        if (histBusy) return
-        histBusy = true
-        histErr = ""
-        scope.launch {
-            val r = repo.load("history")
-            histBusy = false
-            val d = r.data as? JSONObject
-            if (d != null) {
-                val h = parseHist(d)
-                hist = h
-                NewsCache.hist = h
-            } else {
-                histErr = r.err.ifBlank { "fail" }
             }
         }
     }
@@ -531,7 +476,7 @@ fun NewsScreen(
     }
 
     fun reload() {
-        if (feedBusy || histBusy || hotBusy.values.any { it }) return
+        if (feedBusy || hotBusy.values.any { it }) return
         force = true
         reloadKey++
     }
@@ -545,12 +490,9 @@ fun NewsScreen(
             force = false
             NewsCache.reset()
             feed = null
-            hist = null
             hots = emptyMap()
             feedErr = ""
-            histErr = ""
             hotErr = emptyMap()
-            histOpen = false
             stamp = 0L
         }
         if (stamp == 0L) {
@@ -567,7 +509,6 @@ fun NewsScreen(
                 delay(300)
             }
         }
-        if (hist == null && !histBusy) loadHist()
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -633,7 +574,7 @@ fun NewsScreen(
             item(key = "head") {
                 PageHeader(
                     "看看今天",
-                    "每天 60 秒的天下大事、几个平台的实时热榜、Horizon 的 AI 每日精选，还有历史上的今天。只看看标题，点一条再去原文细读；内容直接来自网上的公开接口，本站不保存。",
+                    "每天 60 秒的天下大事、十几个平台的实时热榜（60s + WhatsHot + Horizon）。只看看标题，点一条再去原文细读；内容直接来自网上的公开接口，本站不保存。",
                     eyebrow = "News · 今日新闻",
                     inset = 0.dp,
                     side = {
@@ -713,70 +654,6 @@ fun NewsScreen(
                             if (f.link.isNotBlank()) {
                                 Spacer(Modifier.height(10.dp))
                                 HeadPill("看原文 ↗") { onOpen(f.link) }
-                            }
-                        }
-                    }
-                }
-            }
-
-            item(key = "hist") {
-                val h = hist
-                val he = histErr
-                NewsSectionCard(
-                    "🕰 历史上的今天",
-                    if (h != null && h.date.isNotBlank()) h.date + " · 奇闻与旧事" else "翻翻旧日历"
-                ) {
-                    when {
-                        h == null -> if (he.isNotEmpty()) NewsEmpty(he) { loadHist() } else NewsPlaceholder(5)
-                        h.items.isEmpty() -> NewsEmpty("fail") { loadHist() }
-                        else -> {
-                            val shown = if (histOpen) h.items else h.items.take(6)
-                            shown.forEach { it ->
-                                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                                    Text(
-                                        it.year.ifBlank { "—" },
-                                        fontSize = 11.sp, fontWeight = FontWeight.Bold,
-                                        color = pal.inkA1,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(7.dp))
-                                            .background(pal.glassHi)
-                                            .padding(horizontal = 6.dp, vertical = 3.dp)
-                                    )
-                                    Spacer(Modifier.width(9.dp))
-                                    Column(Modifier.weight(1f)) {
-                                        Text(
-                                            it.title,
-                                            fontSize = 13.5.sp, lineHeight = 20.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = if (it.link.isNotBlank()) pal.inkA1 else pal.text,
-                                            maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .then(
-                                                    if (it.link.isNotBlank()) {
-                                                        Modifier.clickable { onOpen(it.link) }
-                                                    } else Modifier
-                                                )
-                                        )
-                                        if (it.desc.isNotBlank()) {
-                                            Text(
-                                                it.desc,
-                                                fontSize = 11.5.sp, lineHeight = 18.sp,
-                                                color = pal.dim,
-                                                maxLines = if (histOpen) Int.MAX_VALUE else 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.padding(top = 2.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            if (h.items.size > 6) {
-                                Spacer(Modifier.height(8.dp))
-                                HeadPill(
-                                    if (histOpen) "收起，只看前 6 条"
-                                    else "展开全部 " + h.items.size + " 条"
-                                ) { histOpen = !histOpen }
                             }
                         }
                     }
@@ -865,7 +742,7 @@ fun NewsScreen(
 
             item(key = "foot") {
                 Text(
-                    "新闻标题、热榜与历史上的今天来自 60s API、WhatsHot 与 Horizon 公开接口（均 MIT），本站只做展示、不在本站存储；标题与链接版权归原平台所有。",
+                    "新闻标题与热榜来自 60s API、WhatsHot 与 Horizon 公开接口（均 MIT），本站只做展示、不在本站存储；标题与链接版权归原平台所有。",
                     fontSize = 11.sp, lineHeight = 17.sp, color = pal.mute,
                     modifier = Modifier.padding(top = 16.dp)
                 )
