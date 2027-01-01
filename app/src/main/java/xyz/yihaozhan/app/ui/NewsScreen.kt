@@ -260,10 +260,16 @@ private fun stripHtml(s: String): String = cleanText(
 /**
  * Horizon 单条 entry 的正文 HTML → 新闻条目（分类 + 标题 + 原文链接 + AI 评分 + 来源时间）。
  * 2.9.36 热榜卡片用第 1 条；2.9.38 今日要闻补源把所有 entry 摊平复用这个。
+ * 2.9.39：拆出 parseHorizonHtml —— 直连 Atom 的 <content> 和 api/news.php?hz=1 兜底返回的
+ * HTML 走同一份解析。
  */
 private fun parseHorizonEntryNews(entry: String): List<HotItem> {
     val content = Regex("<content[^>]*>\\s*<!\\[CDATA\\[(.*?)\\]\\]>\\s*</content>", RegexOption.DOT_MATCHES_ALL)
         .find(entry)?.groupValues?.get(1) ?: return emptyList()
+    return parseHorizonHtml(content)
+}
+
+private fun parseHorizonHtml(content: String): List<HotItem> {
     val heads = Regex("<(h2|h3)[^>]*>(.*?)</\\1>", RegexOption.DOT_MATCHES_ALL).findAll(content).toList()
     val news = ArrayList<HotItem>()
     var cat = ""
@@ -324,28 +330,81 @@ private fun parseHorizonAll(xml: String): List<HotItem> {
     return out
 }
 
-private suspend fun loadHorizon(): NewsResult {
-    val (st, txt) = httpText(HZ_FEED)
-    if (st != 200 || txt.isBlank()) return NewsResult(null, "fail")
-    val obj = parseHorizonFeed(txt) ?: return NewsResult(null, "fail")
-    return NewsResult(obj, "")
+/**
+ * 2.9.39：Horizon 直连兜底 —— 站点 api/news.php?hz=1 主机代拉的形状：
+ * {code:200, data:[{d:"2026-12-31", h:"<正文 HTML>"}…]} → List(date to html)
+ */
+private fun parseHzJson(o: JSONObject): List<Pair<String, String>>? {
+    if (o.optInt("code", -1) != 200) return null
+    val arr = o.optJSONArray("data") ?: return null
+    val out = ArrayList<Pair<String, String>>()
+    for (i in 0 until arr.length()) {
+        val x = arr.optJSONObject(i) ?: continue
+        val d = cleanText(x.optString("d"))
+        val h = x.optString("h")
+        if (h.isNotBlank()) out.add(d to h)
+    }
+    return out
 }
 
-/** 2.9.38：要闻补源拉取（同 HZ_FEED，不经过同源代理） */
-private suspend fun loadHorizonAll(): NewsResult {
-    val (st, txt) = httpText(HZ_FEED)
-    if (st != 200 || txt.isBlank()) return NewsResult(null, "fail")
-    val list = parseHorizonAll(txt)
-    if (list.isEmpty()) return NewsResult(null, "fail")
-    return NewsResult(list, "")
+private fun parseHorizonFeedJson(o: JSONObject): JSONObject? {
+    val first = parseHzJson(o)?.firstOrNull() ?: return null
+    val news = parseHorizonHtml(first.second)
+    if (news.isEmpty()) return null
+    val arr = JSONArray()
+    news.forEach { x -> arr.put(JSONObject().put("title", x.title).put("source", x.sub).put("link", x.url)) }
+    return JSONObject().put("date", first.first).put("news", arr)
 }
 
-/** 拉一个源：先同源代理，再直连 60s（WhatsHot RSS 源只走同源代理；Horizon 直接拉 GitHub Pages 的 Atom） */
+private fun parseHorizonAllJson(o: JSONObject): List<HotItem> {
+    val out = ArrayList<HotItem>()
+    val seen = HashSet<String>()
+    for ((_, h) in parseHzJson(o).orEmpty()) {
+        for (x in parseHorizonHtml(h)) {
+            val k = titleKey(x.title)
+            if (k.isEmpty() || !seen.add(k)) continue
+            out.add(x)
+            if (out.size >= 20) return out
+        }
+    }
+    return out
+}
+
+/** 拉一个源：先同源代理，再直连 60s（WhatsHot RSS 源只走同源代理；Horizon 先直连 GitHub Pages，失败再走 ?hz=1 兜底） */
 private class NewsRepo(private val base: String) {
 
     var proxyDead: Boolean = false
 
-    suspend fun loadHzExtra(): NewsResult = loadHorizonAll()
+    /* 2.9.39：主机代拉 Horizon（api/news.php?hz=1），直连 github.io 失败时才用 */
+    private suspend fun fetchHzFallback(): JSONObject? {
+        if (base.isBlank()) return null
+        val (st, obj) = httpJson(base + "/api/news.php?hz=1")
+        if (st != 200 || obj == null) return null
+        val c = obj.optInt("code", -1)
+        if (c == 404 || c == 405 || c == 400) return null
+        return obj
+    }
+
+    private suspend fun loadHorizon(): NewsResult {
+        val (st, txt) = httpText(HZ_FEED)
+        if (st == 200 && txt.isNotBlank()) {
+            val obj = parseHorizonFeed(txt)
+            if (obj != null) return NewsResult(obj, "")
+        }
+        val obj = fetchHzFallback()?.let { parseHorizonFeedJson(it) }
+        return if (obj != null) NewsResult(obj, "") else NewsResult(null, "fail")
+    }
+
+    /** 2.9.38：要闻补源（Horizon 所有 entry 摊平去重，最多 20 条）；2.9.39 加主机兜底 */
+    suspend fun loadHzExtra(): NewsResult {
+        val (st, txt) = httpText(HZ_FEED)
+        if (st == 200 && txt.isNotBlank()) {
+            val list = parseHorizonAll(txt)
+            if (list.isNotEmpty()) return NewsResult(list, "")
+        }
+        val list = fetchHzFallback()?.let { parseHorizonAllJson(it) }.orEmpty()
+        return if (list.isEmpty()) NewsResult(null, "fail") else NewsResult(list, "")
+    }
 
     suspend fun load(key: String, ws: Boolean = false, hz: Boolean = false): NewsResult {
         if (hz) return loadHorizon()
@@ -598,19 +657,15 @@ fun NewsScreen(
             stamp = now
             NewsCache.at = now
         }
-        if (feed == null && !feedBusy) {
-            loadFeed()
-            delay(300)
-        }
-        /* 选了 20 / 30 条：紧跟要闻之后补拉 Horizon 速递 */
-        if (prefs.newsCnt > 15 && hzExtra == null && !hzBusy && !hzErr) {
-            loadHzExtra()
-            delay(300)
-        }
+        if (feed == null && !feedBusy) loadFeed()
+        /* 2.9.39：Horizon 速递 / WhatsHot 转发不占 60s 的配额，不再排在 60s 后面干等；
+           60s API 的源之间仍然保留 300ms 间隔（它按 IP 短时限流，挤在一起更容易 429） */
+        if (prefs.newsCnt > 15 && hzExtra == null && !hzBusy && !hzErr) loadHzExtra()
         sel.forEach { id ->
             if (hots[id] == null && hotErr[id] == null && hotBusy[id] != true) {
+                val sixty = id !in HOT_SRC_WS && id != "horizon"
+                if (sixty) delay(300)
                 loadHot(id)
-                delay(300)
             }
         }
     }

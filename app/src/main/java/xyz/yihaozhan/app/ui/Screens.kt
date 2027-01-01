@@ -604,7 +604,8 @@ fun PostDetailScreen(
     val fav = local?.isFav(post.id) == true
     val later = local?.isLater(post.id) == true
     val scrolled = listState.firstVisibleItemIndex > 2
-    val shareUrl = "https://mackxin.github.io/xingyu/#/post/" + post.id
+    /* 2.9.39：分享链接改走主域（站点只挂 http；旧 GitHub Pages 地址只当备用） */
+    val shareUrl = "http://yihaozhan.bond/#/post/" + post.id
 
     /* ---------------- 朗读（系统 TTS） ----------------
        整篇的纯文字只算一次：标题念一句，然后按块接下去。
