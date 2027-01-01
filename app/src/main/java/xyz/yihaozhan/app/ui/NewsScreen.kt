@@ -63,7 +63,8 @@ import java.util.TimeZone
 /*
  * App 2.9.30：今日新闻（原生内置页）—— 站点 #/news 的 Compose 版
  * 数据来自 60s API（MIT）：先走同站 api/news.php，失败本次退回直连。
- * 2.9.40：热榜加热摸爽（remoshuang.com）RSS，经 api/news.php?rm=all 转发。
+ * 2.9.40 / 2.9.41：热榜加热摸爽（remoshuang.com）RSS，经 api/news.php?rm=all 转发（主机读本地镜像 api/remoshuang.xml）；
+ *   主机失败时 App 直读 api/remoshuang.xml → 源站 feed → rss2json。
  * 只放内存（NewsCache，10 分钟内切回不重拉）；不写任何本地存储。
  */
 
@@ -144,7 +145,7 @@ private object NewsCache {
 /* 多源热榜（2.9.34）：8 个源来自 60s API；id 同时是 api/news.php 的 p 参数，与站点 news.js 对齐。
    2.9.35：加 6 个 WhatsHot（whatshot.top，MIT）聚合源，走 api/news.php?ws=<id>（RSS 无 CORS，只走同源代理）。
    2.9.36：加 Horizon（thysrael.github.io/Horizon，MIT）AI 每日速递，直接拉 GitHub Pages 的 Atom（CORS 全开）。
-   2.9.40：加热摸爽（remoshuang.com）热点事件 RSS，走 api/news.php?rm=all（RSS 无 CORS，只走同源代理）。 */
+   2.9.40：加热摸爽（remoshuang.com）热点事件 RSS，走 api/news.php?rm=all（主机读本地镜像 api/remoshuang.xml）。 */
 private data class HotSource(
     val id: String,
     val label: String,
@@ -412,29 +413,38 @@ private class NewsRepo(private val base: String) {
         return if (list.isEmpty()) NewsResult(null, "fail") else NewsResult(list, "")
     }
 
-    /* 2.9.40：热摸爽的 App 端兜底 —— 主机代拉失败（老 TLS / 被 CDN 缓存成旧内容）时，
-       直接抓 https://remoshuang.com/feed.xml（App 网络没有 CORS 限制），标题/链接/时间
-       拼成跟 api/news.php 一样的 {title,link,desc,cat,at} 数组；再不行问 rss2json。 */
+    /* 2.9.40 / 2.9.41：热摸爽的 App 端直连兜底 —— 主机代理失败时依次试：
+       ① 站点自己的镜像文件 api/remoshuang.xml（GitHub Actions 每 10 分钟 FTP 更新的那份，同主机代理读的一样）
+       ② https://remoshuang.com/feed.xml 源站（App 网络没有 CORS 限制）
+       都拼成跟 api/news.php 一样的 {title,link,desc,cat,at} 数组；再不行问 rss2json（免费限额常 429）。 */
     private suspend fun loadRemoDirect(): NewsResult {
-        val (st, txt) = httpText("https://remoshuang.com/feed.xml")
-        if (st == 200 && txt.contains("<item>")) {
-            val arr = JSONArray()
-            val items = Regex("<item>(.*?)</item>", RegexOption.DOT_MATCHES_ALL).findAll(txt)
-            for (m in items) {
-                val b = m.groupValues[1]
-                val t = Regex("<title>(.*?)</title>", RegexOption.DOT_MATCHES_ALL).find(b)?.groupValues?.get(1) ?: continue
-                val l = Regex("<link>(.*?)</link>", RegexOption.DOT_MATCHES_ALL).find(b)?.groupValues?.get(1).orEmpty()
-                val p = Regex("<pubDate>(.*?)</pubDate>", RegexOption.DOT_MATCHES_ALL).find(b)?.groupValues?.get(1).orEmpty()
-                val title = cleanText(stripHtml(xmlUnescape(t)))
-                if (title.isNotEmpty()) {
-                    arr.put(
-                        JSONObject().put("title", title).put("link", xmlUnescape(l).trim())
-                            .put("desc", "").put("cat", "").put("at", xmlUnescape(p).trim())
-                    )
+        val mirrorUrl = if (base.isNotBlank()) base.trimEnd('/') + "/api/remoshuang.xml" else ""
+        val feeds = arrayOf(
+            mirrorUrl,
+            "https://remoshuang.com/feed.xml"
+        )
+        for (feed in feeds) {
+            if (feed.isBlank()) continue
+            val (st, txt) = httpText(feed)
+            if (st == 200 && txt.contains("<item>")) {
+                val arr = JSONArray()
+                val items = Regex("<item>(.*?)</item>", RegexOption.DOT_MATCHES_ALL).findAll(txt)
+                for (m in items) {
+                    val b = m.groupValues[1]
+                    val t = Regex("<title>(.*?)</title>", RegexOption.DOT_MATCHES_ALL).find(b)?.groupValues?.get(1) ?: continue
+                    val l = Regex("<link>(.*?)</link>", RegexOption.DOT_MATCHES_ALL).find(b)?.groupValues?.get(1).orEmpty()
+                    val p = Regex("<pubDate>(.*?)</pubDate>", RegexOption.DOT_MATCHES_ALL).find(b)?.groupValues?.get(1).orEmpty()
+                    val title = cleanText(stripHtml(xmlUnescape(t)))
+                    if (title.isNotEmpty()) {
+                        arr.put(
+                            JSONObject().put("title", title).put("link", xmlUnescape(l).trim())
+                                .put("desc", "").put("cat", "").put("at", xmlUnescape(p).trim())
+                        )
+                    }
+                    if (arr.length() >= HOT_LIMIT) break
                 }
-                if (arr.length() >= HOT_LIMIT) break
+                if (arr.length() > 0) return NewsResult(arr, "")
             }
-            if (arr.length() > 0) return NewsResult(arr, "")
         }
         val jUrl = "https://api.rss2json.com/v1/api.json?rss_url=" +
             android.net.Uri.encode("http://remoshuang.com/feed.xml") + "&count=30"
@@ -491,6 +501,7 @@ private class NewsRepo(private val base: String) {
             }
             if (st == 429 || jc == 429) return NewsResult(null, "busy")
         }
+        /* 2.9.41：热摸爽主机代理失败时 App 直连：站点镜像 api/remoshuang.xml → remoshuang feed → rss2json */
         if (rm) return loadRemoDirect()
         if (ws) return NewsResult(null, "fail")
         var res = httpJson(NEWS_SRC + directPath(key))
