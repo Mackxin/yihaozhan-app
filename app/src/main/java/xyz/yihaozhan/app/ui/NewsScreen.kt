@@ -58,10 +58,12 @@ import xyz.yihaozhan.app.reader.data.net.Http
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 /*
  * App 2.9.30：今日新闻（原生内置页）—— 站点 #/news 的 Compose 版
  * 数据来自 60s API（MIT）：先走同站 api/news.php，失败本次退回直连。
+ * 2.9.40：热榜加热摸爽（remoshuang.com）RSS，经 api/news.php?rm=all 转发。
  * 只放内存（NewsCache，10 分钟内切回不重拉）；不写任何本地存储。
  */
 
@@ -141,14 +143,16 @@ private object NewsCache {
 
 /* 多源热榜（2.9.34）：8 个源来自 60s API；id 同时是 api/news.php 的 p 参数，与站点 news.js 对齐。
    2.9.35：加 6 个 WhatsHot（whatshot.top，MIT）聚合源，走 api/news.php?ws=<id>（RSS 无 CORS，只走同源代理）。
-   2.9.36：加 Horizon（thysrael.github.io/Horizon，MIT）AI 每日速递，直接拉 GitHub Pages 的 Atom（CORS 全开）。 */
+   2.9.36：加 Horizon（thysrael.github.io/Horizon，MIT）AI 每日速递，直接拉 GitHub Pages 的 Atom（CORS 全开）。
+   2.9.40：加热摸爽（remoshuang.com）热点事件 RSS，走 api/news.php?rm=all（RSS 无 CORS，只走同源代理）。 */
 private data class HotSource(
     val id: String,
     val label: String,
     val icon: String,
     val path: String,
     val ws: Boolean = false,
-    val hz: Boolean = false
+    val hz: Boolean = false,
+    val rm: Boolean = false
 )
 
 private val HOT_SOURCES = listOf(
@@ -166,10 +170,12 @@ private val HOT_SOURCES = listOf(
     HotSource("juejin", "稀土掘金", "⛏️", "", true),
     HotSource("v2ex", "V2EX", "🌐", "", true),
     HotSource("bilibili", "哔哩哔哩", "📺", "", true),
-    HotSource("horizon", "Horizon 速递", "🌅", "", hz = true)
+    HotSource("horizon", "Horizon 速递", "🌅", "", hz = true),
+    HotSource("remoshuang", "热摸爽", "🌡️", "", rm = true)
 )
 private val HOT_SRC_PATH = HOT_SOURCES.associate { it.id to it.path }
 private val HOT_SRC_WS = HOT_SOURCES.filter { it.ws }.map { it.id }.toSet()
+private val HOT_SRC_RM = HOT_SOURCES.filter { it.rm }.map { it.id }.toSet()
 private const val HOT_LIMIT = 15
 private val DEFAULT_HOT_SEL = listOf("baidu", "weibo", "douyin")
 
@@ -406,10 +412,72 @@ private class NewsRepo(private val base: String) {
         return if (list.isEmpty()) NewsResult(null, "fail") else NewsResult(list, "")
     }
 
-    suspend fun load(key: String, ws: Boolean = false, hz: Boolean = false): NewsResult {
+    /* 2.9.40：热摸爽的 App 端兜底 —— 主机代拉失败（老 TLS / 被 CDN 缓存成旧内容）时，
+       直接抓 https://remoshuang.com/feed.xml（App 网络没有 CORS 限制），标题/链接/时间
+       拼成跟 api/news.php 一样的 {title,link,desc,cat,at} 数组；再不行问 rss2json。 */
+    private suspend fun loadRemoDirect(): NewsResult {
+        val (st, txt) = httpText("https://remoshuang.com/feed.xml")
+        if (st == 200 && txt.contains("<item>")) {
+            val arr = JSONArray()
+            val items = Regex("<item>(.*?)</item>", RegexOption.DOT_MATCHES_ALL).findAll(txt)
+            for (m in items) {
+                val b = m.groupValues[1]
+                val t = Regex("<title>(.*?)</title>", RegexOption.DOT_MATCHES_ALL).find(b)?.groupValues?.get(1) ?: continue
+                val l = Regex("<link>(.*?)</link>", RegexOption.DOT_MATCHES_ALL).find(b)?.groupValues?.get(1).orEmpty()
+                val p = Regex("<pubDate>(.*?)</pubDate>", RegexOption.DOT_MATCHES_ALL).find(b)?.groupValues?.get(1).orEmpty()
+                val title = cleanText(stripHtml(xmlUnescape(t)))
+                if (title.isNotEmpty()) {
+                    arr.put(
+                        JSONObject().put("title", title).put("link", xmlUnescape(l).trim())
+                            .put("desc", "").put("cat", "").put("at", xmlUnescape(p).trim())
+                    )
+                }
+                if (arr.length() >= HOT_LIMIT) break
+            }
+            if (arr.length() > 0) return NewsResult(arr, "")
+        }
+        val jUrl = "https://api.rss2json.com/v1/api.json?rss_url=" +
+            android.net.Uri.encode("http://remoshuang.com/feed.xml") + "&count=30"
+        val (st2, obj) = httpJson(jUrl)
+        if (st2 == 200 && obj != null && obj.optString("status") == "ok") {
+            val its = obj.optJSONArray("items") ?: return NewsResult(null, "fail")
+            val arr = JSONArray()
+            for (i in 0 until its.length()) {
+                val x = its.optJSONObject(i) ?: continue
+                arr.put(
+                    JSONObject().put("title", cleanText(x.optString("title")))
+                        .put("link", x.optString("link"))
+                        .put("desc", cleanText(x.optString("description")))
+                        .put("cat", "")
+                        .put("at", r2jDateToRfc(x.optString("pubDate")))
+                )
+                if (arr.length() >= HOT_LIMIT) break
+            }
+            if (arr.length() > 0) return NewsResult(arr, "")
+        }
+        return NewsResult(null, "fail")
+    }
+
+    private fun xmlUnescape(s: String): String = s
+        .replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"")
+        .replace("&#39;", "'").replace("&apos;", "'").replace("&amp;", "&")
+
+    private fun r2jDateToRfc(pd: String): String {
+        if (pd.isBlank()) return ""
+        return runCatching {
+            val inFmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ENGLISH)
+                .apply { timeZone = TimeZone.getTimeZone("UTC") }
+            val d = inFmt.parse(pd) ?: return@runCatching pd
+            val outFmt = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.ENGLISH)
+                .apply { timeZone = TimeZone.getTimeZone("UTC") }
+            outFmt.format(d)
+        }.getOrDefault(pd)
+    }
+
+    suspend fun load(key: String, ws: Boolean = false, hz: Boolean = false, rm: Boolean = false): NewsResult {
         if (hz) return loadHorizon()
         if (!proxyDead && base.isNotBlank()) {
-            val url = base + (if (ws) "/api/news.php?ws=" else "/api/news.php?p=") +
+            val url = base + (if (rm) "/api/news.php?rm=" else if (ws) "/api/news.php?ws=" else "/api/news.php?p=") +
                 android.net.Uri.encode(key)
             val (st, obj) = httpJson(url)
             if (st == 200 && obj != null && obj.optInt("code", -1) == 200) {
@@ -423,6 +491,7 @@ private class NewsRepo(private val base: String) {
             }
             if (st == 429 || jc == 429) return NewsResult(null, "busy")
         }
+        if (rm) return loadRemoDirect()
         if (ws) return NewsResult(null, "fail")
         var res = httpJson(NEWS_SRC + directPath(key))
         if (res.first == 429) {
@@ -600,7 +669,7 @@ fun NewsScreen(
         hotBusy = hotBusy + (id to true)
         hotErr = hotErr - id
         scope.launch {
-            val r = repo.load(id, id in HOT_SRC_WS, id == "horizon")
+            val r = repo.load(id, id in HOT_SRC_WS, id == "horizon", id in HOT_SRC_RM)
             hotBusy = hotBusy + (id to false)
             if (r.data != null) {
                 val list = parseHot(id, r.data)
@@ -663,7 +732,7 @@ fun NewsScreen(
         if (prefs.newsCnt > 15 && hzExtra == null && !hzBusy && !hzErr) loadHzExtra()
         sel.forEach { id ->
             if (hots[id] == null && hotErr[id] == null && hotBusy[id] != true) {
-                val sixty = id !in HOT_SRC_WS && id != "horizon"
+                val sixty = id !in HOT_SRC_WS && id !in HOT_SRC_RM && id != "horizon"
                 if (sixty) delay(300)
                 loadHot(id)
             }
