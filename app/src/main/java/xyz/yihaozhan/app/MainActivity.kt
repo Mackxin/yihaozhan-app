@@ -1164,7 +1164,10 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                         }
                         newsOpen -> Box(Modifier.fillMaxSize().enterRise()) {
                             NewsScreen(
-                                base = (Repo.lastBase.ifBlank { data.site.url }).trimEnd('/'),
+                                /* 2.9.43：这里以前传 Repo.lastBase（谁赢了数据竞速就是谁：可能是 Pages 子目录，而 api/news.php 只部署在主域）。
+                                   一旦 lastBase 落在 Pages，新闻所有源都走不到代理、退回直连又被 Cloudflare 挡 → 整页「没拉到内容」。
+                                   新闻代理接口只认主域，这里固定用主域，失败再由 NewsRepo 自己退直连。 */
+                                base = "http://yihaozhan.bond",
                                 spk = newsVoice,
                                 onOpen = { u -> open(u) },
                                 onBack = { newsOpen = false }

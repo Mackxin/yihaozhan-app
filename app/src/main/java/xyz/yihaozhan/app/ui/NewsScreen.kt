@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +49,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -58,6 +65,7 @@ import xyz.yihaozhan.app.reader.data.net.Http
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 import java.util.TimeZone
 
 /*
@@ -225,12 +233,21 @@ private fun rssTime(s: String): String {
     }.getOrDefault("")
 }
 
+/* 2.9.43：新闻接口专用客户端 —— 主机缓存过期时要逐个实例重试 60s 上游（每个还会 429 退避 1.2s 再试），
+   冷缓存一次可能要十几二十秒；默认 15s 读超时直接判「没拉到」。这里放宽到 30s 读 / 45s 总时长。 */
+private val newsHttp: okhttp3.OkHttpClient by lazy {
+    Http.client.newBuilder()
+        .readTimeout(30, TimeUnit.SECONDS)
+        .callTimeout(45, TimeUnit.SECONDS)
+        .build()
+}
+
 private suspend fun httpJson(url: String): Pair<Int, JSONObject?> =
     withContext(Dispatchers.IO) {
         try {
             val req = Request.Builder().url(url)
                 .header("Accept", "application/json").build()
-            Http.client.newCall(req).execute().use { resp ->
+            newsHttp.newCall(req).execute().use { resp ->
                 val code = resp.code
                 val txt = resp.body?.string().orEmpty()
                 val obj = if (txt.trimStart().startsWith("{")) {
@@ -238,6 +255,8 @@ private suspend fun httpJson(url: String): Pair<Int, JSONObject?> =
                 } else null
                 code to obj
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             0 to null
         }
@@ -248,9 +267,11 @@ private suspend fun httpText(url: String): Pair<Int, String> =
         try {
             val req = Request.Builder().url(url)
                 .header("Accept", "application/atom+xml, application/xml, text/xml").build()
-            Http.client.newCall(req).execute().use { resp ->
+            newsHttp.newCall(req).execute().use { resp ->
                 resp.code to resp.body?.string().orEmpty()
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             0 to ""
         }
@@ -591,6 +612,7 @@ private fun parseHot(key: String, data: Any?): List<HotItem> {
     return list
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NewsScreen(
     base: String,
@@ -612,6 +634,8 @@ fun NewsScreen(
     var stamp by remember { mutableStateOf(NewsCache.at) }
     var reloadKey by remember { mutableStateOf(0) }
     var force by remember { mutableStateOf(false) }
+    /* 2.9.43：多久算过期 —— 平时 10 分钟；从后台切回来只要放了 1 分钟就触发重拉（见 autoReloadIfStale） */
+    var minFresh by remember { mutableStateOf(NEWS_TTL) }
     var feedErr by remember { mutableStateOf("") }
     var feedBusy by remember { mutableStateOf(false) }
     var hotErr by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
@@ -638,13 +662,12 @@ fun NewsScreen(
         spk.speak(body)
     }
 
-    fun loadFeed() {
+    suspend fun loadFeedNow() {
         if (feedBusy) return
         feedBusy = true
         feedErr = ""
-        scope.launch {
+        try {
             val r = repo.load("60s")
-            feedBusy = false
             val d = r.data as? JSONObject
             if (d != null) {
                 val f = parseFeed(d)
@@ -653,7 +676,13 @@ fun NewsScreen(
             } else {
                 feedErr = r.err.ifBlank { "fail" }
             }
+        } finally {
+            feedBusy = false
         }
+    }
+    fun loadFeed() {
+        if (feedBusy) return
+        scope.launch { loadFeedNow() }
     }
 
     /* 2.9.38：要闻补源（Horizon 全部 entry 摊平去重，最多 20 条） */
@@ -675,13 +704,12 @@ fun NewsScreen(
         }
     }
 
-    fun loadHot(id: String) {
+    suspend fun loadHotNow(id: String) {
         if (hotBusy[id] == true || HOT_SRC_PATH[id] == null) return
         hotBusy = hotBusy + (id to true)
         hotErr = hotErr - id
-        scope.launch {
+        try {
             val r = repo.load(id, id in HOT_SRC_WS, id == "horizon", id in HOT_SRC_RM)
-            hotBusy = hotBusy + (id to false)
             if (r.data != null) {
                 val list = parseHot(id, r.data)
                 val meta = if (id == "horizon") {
@@ -694,7 +722,13 @@ fun NewsScreen(
             } else {
                 hotErr = hotErr + (id to r.err.ifBlank { "fail" })
             }
+        } finally {
+            hotBusy = hotBusy + (id to false)
         }
+    }
+    fun loadHot(id: String) {
+        if (hotBusy[id] == true || HOT_SRC_PATH[id] == null) return
+        scope.launch { loadHotNow(id) }
     }
 
     fun toggleHot(id: String) {
@@ -717,13 +751,38 @@ fun NewsScreen(
         reloadKey++
     }
 
+    /* 2.9.43：自动过期重拉 —— 页面一直开着超过 10 分钟，或者从后台回来数据已经放了 1 分钟以上，
+       就悄悄重拉一次（原来只有手点「↻ 刷新」或重进本页才会过期重拉，放着不动时间就停在第一次拉的时刻） */
+    fun autoReloadIfStale(minAge: Long) {
+        val t = NewsCache.at
+        if (t <= 0L || System.currentTimeMillis() - t < minAge) return
+        if (feedBusy || hotBusy.values.any { it }) return
+        minFresh = minAge
+        reloadKey++
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, ev ->
+            if (ev == Lifecycle.Event.ON_RESUME) autoReloadIfStale(60_000L)
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60_000)
+            autoReloadIfStale(NEWS_TTL)
+        }
+    }
+
     LaunchedEffect(reloadKey) {
         val now = System.currentTimeMillis()
-        val expired = stamp > 0L && now - stamp > NEWS_TTL
+        val expired = stamp > 0L && now - stamp > minFresh
         if (force || expired) {
             /* 只有手动刷新才掐断朗读；10 分钟过期自动重拉时，后台正在念的别顺手停掉 */
             if (force) stopNewsVoice(spk)
             force = false
+            minFresh = NEWS_TTL
             NewsCache.reset()
             feed = null
             hzExtra = null
@@ -737,16 +796,20 @@ fun NewsScreen(
             stamp = now
             NewsCache.at = now
         }
-        if (feed == null && !feedBusy) loadFeed()
-        /* 2.9.39：Horizon 速递 / WhatsHot 转发不占 60s 的配额，不再排在 60s 后面干等；
-           60s API 的源之间仍然保留 300ms 间隔（它按 IP 短时限流，挤在一起更容易 429） */
+        if (feed == null && !feedBusy) loadFeedNow()
+        /* 2.9.39：Horizon 速递 / WhatsHot 转发不占 60s 的配额，不再排在 60s 后面干等 */
         if (prefs.newsCnt > 15 && hzExtra == null && !hzBusy && !hzErr) loadHzExtra()
-        sel.forEach { id ->
-            if (hots[id] == null && hotErr[id] == null && hotBusy[id] != true) {
-                val sixty = id !in HOT_SRC_WS && id !in HOT_SRC_RM && id != "horizon"
-                if (sixty) delay(300)
-                loadHot(id)
-            }
+        /* 2.9.43：60s 系的源（要闻 + 它的热榜）排成一条队列 —— 等上一个回来再隔 300ms 发下一个，
+           跟网页端 queue60 一样。以前只是「隔 300ms 就发」不管前一个回没回，三四条一起撞主机，
+           缓存一过期就集体 429 / 变慢，App 这边就变成「没拉到内容」。
+           WhatsHot / 热摸爽 / Horizon 不占 60s 配额，照旧并发 */
+        val pending = sel.filter { hots[it] == null && hotErr[it] == null && hotBusy[it] != true }
+        pending.filter { it in HOT_SRC_WS || it in HOT_SRC_RM || it == "horizon" }
+            .forEach { id -> scope.launch { loadHotNow(id) } }
+        for (id in pending) {
+            if (id in HOT_SRC_WS || id in HOT_SRC_RM || id == "horizon") continue
+            delay(300)
+            loadHotNow(id)
         }
     }
 
@@ -813,7 +876,7 @@ fun NewsScreen(
             item(key = "head") {
                 PageHeader(
                     "看看今天",
-                    "每天 60 秒的天下大事、十几个平台的实时热榜（60s + WhatsHot + Horizon）。只看看标题，点一条再去原文细读；内容直接来自网上的公开接口，本站不保存。",
+                    "每天 60 秒的天下大事、十几个平台的实时热榜（60s + WhatsHot + Horizon + 热摸爽）。只看看标题，点一条再去原文细读；内容直接来自网上的公开接口，本站不保存。",
                     eyebrow = "News · 今日新闻",
                     inset = 0.dp,
                     side = {
@@ -823,7 +886,7 @@ fun NewsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                "📡 来自 60s / WhatsHot / Horizon · " +
+                                "📡 来自 60s / WhatsHot / Horizon / 热摸爽 · " +
                                     if (stamp > 0) "更新于 " + hhmmss(stamp) else "不存本站",
                                 fontSize = 11.5.sp, color = pal.mute
                             )
@@ -929,14 +992,20 @@ fun NewsScreen(
             }
 
             item(key = "hot-head") {
-                NewsSectionCard(
-                    "🔥 热榜 · 多源同看",
-                    "点选新闻源可多选，同时看多家（已选 ${sel.size} / ${HOT_SOURCES.size}）"
-                ) {
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                /* 2.9.43：跟网页端对齐 —— 说明文字单独一行（原来塞在标题右边被挤成「已选 3…」），
+                   16 个源胶囊自动换行全摆出来（原来一行横滑只露出 3 个半，后面 12 个要划才知道） */
+                CardBox(padding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)) {
+                    Text("🔥 热榜 · 多源同看", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = pal.text)
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        "点一下选源，可以同时看多家（已选 ${sel.size} / ${HOT_SOURCES.size}）",
+                        fontSize = 11.5.sp, color = pal.mute
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    FlowRow(
+                        Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         HOT_SOURCES.forEach { s ->
                             HeadPill("${s.icon} ${s.label}", active = s.id in sel) {
@@ -956,7 +1025,7 @@ fun NewsScreen(
                     "${s.icon} ${s.label}",
                     when {
                         cur != null && cur.at > 0 ->
-                            if (cur.meta.isNotBlank()) cur.meta else "看个热闹 · " + hhmmss(cur.at) + " 拉的"
+                            if (cur.meta.isNotBlank()) cur.meta else hhmmss(cur.at) + " 拉的"
                         s.hz -> "AI 每日精选"
                         else -> "大家正在搜什么"
                     }
@@ -1010,7 +1079,7 @@ fun NewsScreen(
 
             item(key = "foot") {
                 Text(
-                    "新闻标题与热榜来自 60s API、WhatsHot 与 Horizon 公开接口（均 MIT），本站只做展示、不在本站存储；标题与链接版权归原平台所有。",
+                    "新闻标题与热榜来自 60s API、WhatsHot、Horizon（均 MIT）与热摸爽（remoshuang.com）公开接口，本站只做展示、不在本站存储；标题与链接版权归原平台所有。",
                     fontSize = 11.sp, lineHeight = 17.sp, color = pal.mute,
                     modifier = Modifier.padding(top = 16.dp)
                 )
