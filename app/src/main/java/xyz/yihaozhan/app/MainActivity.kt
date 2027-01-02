@@ -509,12 +509,11 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
     /* 2.9.30：今日新闻（站点 #/news 的原生版，导航「万物归一」那条认领到这儿） */
     var newsOpen by rememberSaveable { mutableStateOf(false) }
 
-    /* 2.9.15：聊天室不再是「跳到网页」，改成内置浮窗 ——
-       点顶栏那颗气泡，右下角浮出来，翻页也不消失（连接不断）。
-       min = 收成小胶囊，zoom = 放大到接近整屏。 */
+    /* 2.9.15：聊天室不再是「跳到网页」，改成内置聊天 ——
+       点顶栏那颗气泡就开；2.9.42 起展开态是整屏一页（跟本地音乐 / 今日新闻同一规格）。
+       min = 收成右下角小药丸，翻页也不断线。 */
     var chatOpen by rememberSaveable { mutableStateOf(false) }
     var chatMin by rememberSaveable { mutableStateOf(false) }
-    var chatZoom by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) { ChatHub.loadName(context) }
 
     val notes = remember { Notes.of(context) }
@@ -986,9 +985,8 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                 else -> {
                     chatOpen = true
                     chatMin = false
-                    chatZoom = false
                     val n = ChatHub.name.value
-                    /* 名字还没填的先不连 —— 交给浮窗里的「取个名字」，填完再进大厅，
+                    /* 名字还没填的先不连 —— 交给聊天页里的「取个名字」，填完再进大厅，
                        免得大厅里先冒出一个「匿名」又改名。 */
                     if (n.isNotBlank() && ChatHub.state.value != "open") {
                         ChatHub.join(ChatHub.LOBBY, n)
@@ -997,15 +995,13 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
             }
         }
     }
-    /* 浮窗那几个回调同样钉住：不然内容区每重组一次，浮窗就跟着重画一次 */
+    /* 聊天那几个回调同样钉住：不然内容区每重组一次，聊天页就跟着重画一次 */
     val onChatMin: () -> Unit = remember { { chatMin = true } }
     val onChatRestore: () -> Unit = remember { { chatMin = false } }
-    val onChatZoom: (Boolean) -> Unit = remember { { v -> chatZoom = v } }
     val onChatClose: () -> Unit = remember {
         {
             chatOpen = false
             chatMin = false
-            chatZoom = false
             /* 走之前喊 bye，别人的在线列表立刻少一个 */
             ChatHub.leave()
         }
@@ -1424,21 +1420,21 @@ private fun AppRoot(vm: MainVm, prefs: Prefs, dark: Boolean, hook: MutableState<
                         }
                     }
 
-                    /* 2.9.15：聊天浮窗 —— 贴内容区右下角。
-                       放在内容区（已经让过状态栏和底栏）里，就不会压住底栏那排页签；
-                       它在 `when` 外面：翻页时页面整块换掉，浮窗不重新组合，连接也就断不了。 */
-                    ChatOverlay(
-                        open = chatOpen,
-                        min = chatMin,
-                        zoom = chatZoom,
-                        onMinimize = onChatMin,
-                        onRestore = onChatRestore,
-                        onZoomChange = onChatZoom,
-                        onClose = onChatClose
-                    )
                 }
             }
         }
+
+        /* 2.9.42：聊天室整页浮层 —— 放在根级 Box（Scaffold 外面），
+           展开时整屏一页（极光底 + 顶栏玻璃卡 + 底部输入条），盖住底栏；
+           收起来时只剩右下角那颗小药丸（[ChatOverlay] 自己内缩避让底栏）。
+           放在这儿还保证翻页/切页签时它不重新组合，连接不断。 */
+        ChatOverlay(
+            open = chatOpen,
+            min = chatMin,
+            onMinimize = onChatMin,
+            onRestore = onChatRestore,
+            onClose = onChatClose
+        )
 
         /* 全站搜索：整屏铺开，键盘起来也够放结果 */
         if (searchOpen && data != null) {
